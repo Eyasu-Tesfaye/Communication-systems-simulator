@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,6 +17,619 @@ import { AM_MODULES, AMSubTopic } from '../../data/modules';
 import { ModuleGlyph } from '../../components/ModuleGlyphs';
 import { MathView } from '../../components/MathView';
 import { CamEnvelopeDemodTab } from './CamEnvelopeDemodTab';
+import {
+  InteractiveDiagramViewport,
+  DiagramViewportContext,
+  PlotPadding,
+  computeNiceTicks,
+  formatVoltageTick,
+  formatTimeTick,
+  formatFreqTick,
+} from './InteractiveDiagramViewport';
+
+const TIME_PLOT_PADDING: PlotPadding = { top: 24, right: 24, bottom: 32, left: 54 };
+const FREQ_PLOT_PADDING: PlotPadding = { top: 32, right: 24, bottom: 38, left: 50 };
+
+interface CamTimeDomainCanvasProps {
+  vp: DiagramViewportContext;
+  modIndex: number;
+  carrierFreq: number;
+  messageFreq: number;
+  carrierAmp: number;
+  showEnvelopes: boolean;
+  showCarrierOnly: boolean;
+  showBaseband: boolean;
+  showEnvelopeDetector: boolean;
+  time: number;
+  isOvermodulated: boolean;
+}
+
+const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
+  vp,
+  modIndex,
+  carrierFreq,
+  messageFreq,
+  carrierAmp,
+  showEnvelopes,
+  showCarrierOnly,
+  showBaseband,
+  showEnvelopeDetector,
+  time,
+  isOvermodulated,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const width = vp.width > 0 ? vp.width : canvas.clientWidth;
+    const height = vp.height > 0 ? vp.height : canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, height);
+
+    const { left: padL, right: padR, top: padT, bottom: padB } = TIME_PLOT_PADDING;
+    const plotW = Math.max(1, width - padL - padR);
+    const plotH = Math.max(1, height - padT - padB);
+
+    // Base domains
+    const timeSpan = 0.002; // 2.0 ms
+    const tOffset = time * 0.0003;
+    const fmHz = messageFreq * 1000;
+    const visualCarrierHz = (carrierFreq / 1000) * 32000;
+
+    const peakEnv = carrierAmp * (1 + modIndex);
+    const maxVoltage =
+      peakEnv <= 4.2 ? 5 : peakEnv <= 10.5 ? 12 : peakEnv <= 21 ? 24 : 28;
+
+    // Active zoomed domains
+    const tWinMin = vp.view.u0 * timeSpan;
+    const tWinMax = vp.view.u1 * timeSpan;
+    const tWinSpan = Math.max(1e-9, tWinMax - tWinMin);
+
+    const yMin = -maxVoltage + vp.view.v0 * (2 * maxVoltage);
+    const yMax = -maxVoltage + vp.view.v1 * (2 * maxVoltage);
+    const ySpan = Math.max(1e-6, yMax - yMin);
+
+    const xOfT = (tRel: number) => padL + ((tRel - tWinMin) / tWinSpan) * plotW;
+    const yOfV = (v: number) => padT + ((yMax - v) / ySpan) * plotH;
+
+    // Dynamic Horizontal Grid & Y Ticks
+    const yTicks = computeNiceTicks(yMin, yMax, vp.isExpanded ? 8 : 5);
+    ctx.strokeStyle = '#EFEFEA';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.font = '10px JetBrains Mono, monospace';
+
+    yTicks.forEach((v) => {
+      if (Math.abs(v) < ySpan * 1e-4) return; // 0V drawn separately
+      const y = yOfV(v);
+      if (y < padT - 1 || y > padT + plotH + 1) return;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(width - padR, y);
+      ctx.stroke();
+
+      ctx.fillStyle = '#A8A69E';
+      ctx.textAlign = 'right';
+      ctx.fillText(formatVoltageTick(v, ySpan), padL - 6, y + 3);
+    });
+
+    // Dynamic Vertical Time Grid & X Ticks
+    const xTicks = computeNiceTicks(tWinMin, tWinMax, vp.isExpanded ? 9 : 5);
+    xTicks.forEach((tRel) => {
+      const x = xOfT(tRel);
+      if (x < padL - 1 || x > width - padR + 1) return;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = '#8A8882';
+      ctx.textAlign = 'center';
+      ctx.fillText(formatTimeTick(tRel, tWinSpan), x, padT + plotH + 14);
+    });
+
+    // Bottom X-axis line
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#D6D3CB';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, padT + plotH);
+    ctx.lineTo(width - padR, padT + plotH);
+    ctx.stroke();
+
+    // 0V Baseline Axis (when visible inside zoomed Y window)
+    if (yMin <= 0 && yMax >= 0) {
+      const zeroY = yOfV(0);
+      ctx.strokeStyle = '#8A8882';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(padL, zeroY);
+      ctx.lineTo(width - padR, zeroY);
+      ctx.stroke();
+
+      ctx.fillStyle = '#585651';
+      ctx.textAlign = 'right';
+      ctx.fillText('0V', padL - 6, zeroY + 3);
+    }
+
+    // Clip waveform curves cleanly inside plot bounds
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, plotW, plotH);
+    ctx.clip();
+
+    // Overmodulation shading (where 1 + μ cos(2π fm t) < 0)
+    if (isOvermodulated) {
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.08)';
+      let inInversion = false;
+      let startX = padL;
+      const shadeSteps = Math.max(300, Math.ceil(plotW / 2));
+
+      for (let i = 0; i <= shadeSteps; i++) {
+        const frac = i / shadeSteps;
+        const t = tWinMin + frac * tWinSpan + tOffset;
+        const envVal = 1 + modIndex * Math.cos(2 * Math.PI * fmHz * t);
+        const x = padL + frac * plotW;
+
+        if (envVal < 0 && !inInversion) {
+          inInversion = true;
+          startX = x;
+        } else if (envVal >= 0 && inInversion) {
+          inInversion = false;
+          ctx.fillRect(startX, padT, x - startX, plotH);
+        }
+      }
+      if (inInversion) {
+        ctx.fillRect(startX, padT, width - padR - startX, plotH);
+      }
+    }
+
+    // Envelope curves: +Ac[1 + μ m(t)] and -Ac[1 + μ m(t)]
+    if (showEnvelopes) {
+      const envSteps = Math.max(300, Math.ceil(plotW / 1.5));
+      ctx.strokeStyle = '#C85A32';
+      ctx.lineWidth = 1.75;
+      ctx.setLineDash([4, 3]);
+
+      ctx.beginPath();
+      for (let i = 0; i <= envSteps; i++) {
+        const frac = i / envSteps;
+        const t = tWinMin + frac * tWinSpan + tOffset;
+        const env = carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
+        const x = padL + frac * plotW;
+        const y = yOfV(env);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.beginPath();
+      for (let i = 0; i <= envSteps; i++) {
+        const frac = i / envSteps;
+        const t = tWinMin + frac * tWinSpan + tOffset;
+        const env = carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
+        const x = padL + frac * plotW;
+        const y = yOfV(-env);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Baseband reference m(t) overlay
+    if (showBaseband) {
+      const bbSteps = Math.max(300, Math.ceil(plotW / 1.5));
+      ctx.beginPath();
+      ctx.strokeStyle = '#2563EB';
+      ctx.lineWidth = 1.75;
+      ctx.setLineDash([6, 4]);
+
+      for (let i = 0; i <= bbSteps; i++) {
+        const frac = i / bbSteps;
+        const t = tWinMin + frac * tWinSpan + tOffset;
+        const mVal = carrierAmp * Math.cos(2 * Math.PI * fmHz * t);
+        const x = padL + frac * plotW;
+        const y = yOfV(mVal);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Modulated Carrier Waveform: high-resolution resampling inside zoomed window
+    ctx.beginPath();
+    ctx.strokeStyle = showCarrierOnly ? '#585651' : '#1A1917';
+    ctx.lineWidth = vp.zoomLevel > 4 ? 1.65 : 1.5;
+
+    const carrierSamples = Math.max(1200, Math.ceil(plotW * 4));
+    for (let i = 0; i <= carrierSamples; i++) {
+      const frac = i / carrierSamples;
+      const t = tWinMin + frac * tWinSpan + tOffset;
+      const env = showCarrierOnly
+        ? carrierAmp
+        : carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
+      const s = env * Math.cos(2 * Math.PI * visualCarrierHz * t);
+      const x = padL + frac * plotW;
+      const y = yOfV(s);
+
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Simulated Diode + RC Envelope Detector Output (two-stage exact phase-locked integration)
+    if (showEnvelopeDetector) {
+      ctx.beginPath();
+      ctx.strokeStyle = '#059669';
+      ctx.lineWidth = 2.25;
+
+      const rcTau = 1 / (2 * Math.PI * Math.max(fmHz * 6, 4000));
+      let vCap = Math.abs(
+        showCarrierOnly
+          ? carrierAmp
+          : carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * tOffset))
+      );
+
+      // Stage 1: Advance steady-state capacitor voltage up to tWinMin
+      if (tWinMin > 0) {
+        const preSteps = Math.max(120, Math.ceil((tWinMin / timeSpan) * 1600));
+        const dtPre = tWinMin / preSteps;
+        const decayPre = Math.exp(-dtPre / rcTau);
+        for (let i = 1; i <= preSteps; i++) {
+          const t = i * dtPre + tOffset;
+          const env = showCarrierOnly
+            ? carrierAmp
+            : carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
+          const sRect = Math.max(0, env * Math.cos(2 * Math.PI * visualCarrierHz * t));
+          vCap = Math.max(sRect, vCap * decayPre);
+        }
+      }
+
+      // Stage 2: High-resolution trace across zoomed window [tWinMin, tWinMax]
+      const visSteps = Math.max(700, Math.ceil(plotW * 2));
+      const dtVis = tWinSpan / visSteps;
+      const decayVis = Math.exp(-dtVis / rcTau);
+
+      for (let i = 0; i <= visSteps; i++) {
+        const frac = i / visSteps;
+        const t = tWinMin + frac * tWinSpan + tOffset;
+        if (i > 0) {
+          const env = showCarrierOnly
+            ? carrierAmp
+            : carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
+          const sRect = Math.max(0, env * Math.cos(2 * Math.PI * visualCarrierHz * t));
+          vCap = Math.max(sRect, vCap * decayVis);
+        }
+        const x = padL + frac * plotW;
+        const y = yOfV(vCap);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    ctx.restore(); // end clip
+
+    // Axis Window Summary
+    ctx.fillStyle = '#585651';
+    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      `t: ${formatTimeTick(tWinMin, tWinSpan)} – ${formatTimeTick(tWinMax, tWinSpan)}`,
+      width - padR,
+      padT + plotH + 26
+    );
+
+    // Live Legend Inside Top Strip
+    ctx.textAlign = 'left';
+    ctx.font = '10px JetBrains Mono, monospace';
+    let legendX = padL + 6;
+    const legendY = padT - 8;
+    ctx.fillStyle = '#1A1917';
+    ctx.fillText('s(t): AM Wave', legendX, legendY);
+    legendX += 104;
+
+    if (showEnvelopes) {
+      ctx.fillStyle = '#C85A32';
+      ctx.fillText('±E(t): Envelope', legendX, legendY);
+      legendX += 110;
+    }
+
+    if (showBaseband) {
+      ctx.fillStyle = '#2563EB';
+      ctx.fillText('m(t): Baseband', legendX, legendY);
+      legendX += 104;
+    }
+
+    if (showEnvelopeDetector) {
+      ctx.fillStyle = '#059669';
+      ctx.fillText('v_det(t): Diode+RC', legendX, legendY);
+    }
+
+    ctx.restore();
+  }, [
+    vp.width,
+    vp.height,
+    vp.view,
+    vp.zoomLevel,
+    vp.isExpanded,
+    modIndex,
+    carrierFreq,
+    messageFreq,
+    carrierAmp,
+    showEnvelopes,
+    showCarrierOnly,
+    showBaseband,
+    showEnvelopeDetector,
+    time,
+    isOvermodulated,
+  ]);
+
+  return <canvas ref={canvasRef} className="w-full h-full block" />;
+};
+
+interface CamSpectrumCanvasProps {
+  vp: DiagramViewportContext;
+  carrierFreq: number;
+  messageFreq: number;
+  modIndex: number;
+  carrierAmp: number;
+  bandwidth: number;
+}
+
+const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
+  vp,
+  carrierFreq,
+  messageFreq,
+  modIndex,
+  carrierAmp,
+  bandwidth,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const width = vp.width > 0 ? vp.width : canvas.clientWidth;
+    const height = vp.height > 0 ? vp.height : canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, height);
+
+    const { left: padL, right: padR, top: padT, bottom: padB } = FREQ_PLOT_PADDING;
+    const plotW = Math.max(1, width - padL - padR);
+    const plotH = Math.max(1, height - padT - padB);
+    const baseY = padT + plotH;
+
+    // Base frequency domain centered around fc (kHz)
+    const baseSpan =
+      messageFreq <= 0.6
+        ? 3
+        : messageFreq <= 1.5
+          ? 6
+          : messageFreq <= 3.0
+            ? 12
+            : 20;
+    const baseMinF = carrierFreq - baseSpan / 2;
+
+    // Active zoomed frequency window
+    const fMin = baseMinF + vp.view.u0 * baseSpan;
+    const fMax = baseMinF + vp.view.u1 * baseSpan;
+    const fSpan = Math.max(1e-6, fMax - fMin);
+
+    // Base amplitude domain (Volts)
+    const carrierAmpPeak = carrierAmp / 2;
+    const sidebandAmpPeak = (modIndex * carrierAmp) / 4;
+    const maxPeak = Math.max(carrierAmp * 0.65, sidebandAmpPeak * 1.15);
+    const yMaxBase = maxPeak / 0.75;
+
+    const aMin = vp.view.v0 * yMaxBase;
+    const aMax = vp.view.v1 * yMaxBase;
+    const aSpan = Math.max(1e-6, aMax - aMin);
+
+    const xOfF = (f: number) => padL + ((f - fMin) / fSpan) * plotW;
+    const yOfA = (a: number) => padT + ((aMax - a) / aSpan) * plotH;
+
+    // Horizontal Amplitude Grid & Ticks
+    const yTicks = computeNiceTicks(aMin, aMax, vp.isExpanded ? 6 : 4);
+    ctx.strokeStyle = '#EFEFEA';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.font = '10px JetBrains Mono, monospace';
+
+    yTicks.forEach((a) => {
+      const y = yOfA(a);
+      if (y < padT - 1 || y > baseY + 1) return;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(width - padR, y);
+      ctx.stroke();
+
+      ctx.fillStyle = '#A8A69E';
+      ctx.textAlign = 'right';
+      const label =
+        Math.abs(a) < aSpan * 1e-4
+          ? '0V'
+          : aSpan < 1
+            ? `${(a * 1000).toFixed(0)}mV`
+            : `${a.toFixed(aSpan < 3 ? 2 : 1)}V`;
+      ctx.fillText(label, padL - 6, y + 3);
+    });
+
+    // Vertical Frequency Grid & Ticks
+    const lsbFreq = carrierFreq - messageFreq;
+    const usbFreq = carrierFreq + messageFreq;
+    const fTicks = computeNiceTicks(fMin, fMax, vp.isExpanded ? 9 : 6);
+
+    fTicks.forEach((f) => {
+      const x = xOfF(f);
+      if (x < padL - 1 || x > width - padR + 1) return;
+      ctx.strokeStyle = '#EFEFEA';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, baseY);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#8A8882';
+      ctx.beginPath();
+      ctx.moveTo(x, baseY);
+      ctx.lineTo(x, baseY + 4);
+      ctx.stroke();
+
+      const nearSpike =
+        Math.abs(f - carrierFreq) < fSpan * 0.08 ||
+        Math.abs(f - lsbFreq) < fSpan * 0.08 ||
+        Math.abs(f - usbFreq) < fSpan * 0.08;
+      if (!nearSpike) {
+        ctx.fillStyle = '#8A8882';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${formatFreqTick(f, fSpan)} kHz`, x, baseY + 16);
+      }
+    });
+
+    // Baseline frequency axis
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#8A8882';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(padL, baseY);
+    ctx.lineTo(width - padR, baseY);
+    ctx.stroke();
+
+    const fcX = xOfF(carrierFreq);
+    const lsbX = xOfF(lsbFreq);
+    const usbX = xOfF(usbFreq);
+    const zeroY = Math.min(baseY, Math.max(padT, yOfA(0)));
+
+    const drawSpike = (
+      freq: number,
+      amp: number,
+      x: number,
+      color: string,
+      lineW: number,
+      radius: number,
+      label: string,
+      bold = false
+    ) => {
+      if (x < padL - 2 || x > width - padR + 2) return;
+      const topY = yOfA(amp);
+
+      // Clipped stem & dot
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, padT, plotW, plotH);
+      ctx.clip();
+
+      ctx.beginPath();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineW;
+      ctx.moveTo(x, zeroY);
+      ctx.lineTo(x, topY);
+      ctx.stroke();
+
+      if (topY >= padT - 4 && topY <= baseY + 4) {
+        ctx.beginPath();
+        ctx.arc(x, topY, radius, 0, 2 * Math.PI);
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Peak label if top is inside visible plot
+      if (topY >= padT - 2 && topY <= baseY) {
+        ctx.font = `${bold ? 'bold ' : ''}10px JetBrains Mono, monospace`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = color;
+        ctx.fillText(label, x, Math.max(padT + 10, topY - 9));
+      }
+
+      // Bottom frequency tick label
+      ctx.font = `${bold ? 'bold ' : ''}10px JetBrains Mono, monospace`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = color;
+      ctx.fillText(`${freq.toFixed(fSpan < 1 ? 2 : 1)} kHz`, x, baseY + 28);
+    };
+
+    drawSpike(lsbFreq, sidebandAmpPeak, lsbX, '#585651', 2.5, 3.5, 'LSB');
+    drawSpike(carrierFreq, carrierAmpPeak, fcX, '#C85A32', 3, 4.5, 'Carrier (fc)', true);
+    drawSpike(usbFreq, sidebandAmpPeak, usbX, '#585651', 2.5, 3.5, 'USB');
+
+    // Transmission Bandwidth Dimension Bar (BT = 2fm) clipped horizontally to plot
+    const barLeft = Math.max(padL, lsbX);
+    const barRight = Math.min(width - padR, usbX);
+    const dimY = Math.max(padT + 14, yOfA(Math.max(carrierAmpPeak, sidebandAmpPeak)) - 22);
+
+    if (barRight - barLeft > 24 && dimY >= padT + 8 && dimY <= baseY - 12) {
+      ctx.strokeStyle = '#75736E';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(barLeft, dimY);
+      ctx.lineTo(barRight, dimY);
+      if (lsbX >= padL && lsbX <= width - padR) {
+        ctx.moveTo(lsbX, dimY - 4);
+        ctx.lineTo(lsbX, dimY + 4);
+      }
+      if (usbX >= padL && usbX <= width - padR) {
+        ctx.moveTo(usbX, dimY - 4);
+        ctx.lineTo(usbX, dimY + 4);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#1A1917';
+      ctx.font = 'bold 10px JetBrains Mono, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`BT = 2fm = ${bandwidth.toFixed(1)} kHz`, (barLeft + barRight) / 2, dimY - 6);
+    }
+
+    ctx.restore();
+  }, [
+    vp.width,
+    vp.height,
+    vp.view,
+    vp.isExpanded,
+    carrierFreq,
+    messageFreq,
+    modIndex,
+    carrierAmp,
+    bandwidth,
+  ]);
+
+  return <canvas ref={canvasRef} className="w-full h-full block" />;
+};
 
 interface Module2_1_CAMProps {
   onNavigateHome: () => void;
@@ -52,10 +665,6 @@ export const Module2_1_CAM: React.FC<Module2_1_CAMProps> = ({
 
   const animFrameRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number | null>(null);
-
-  // Canvas Refs
-  const timeCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const freqCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Speed multiplier
   const speedMultiplier =
@@ -100,464 +709,6 @@ export const Module2_1_CAM: React.FC<Module2_1_CAMProps> = ({
   const aMax = showCarrierOnly ? carrierAmp : carrierAmp * (1 + modIndex);
   const aMin = showCarrierOnly ? carrierAmp : carrierAmp * Math.abs(1 - modIndex);
   const measuredMu = aMax + aMin > 0 ? (aMax - aMin) / (aMax + aMin) : 0;
-
-  // Draw Time-Domain Waveform Canvas
-  const drawTimeDomain = useCallback(() => {
-    const canvas = timeCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-
-    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-    }
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, width, height);
-
-    // Coordinate Geometry
-    const padL = 46;
-    const padR = 24;
-    const padT = 24;
-    const padB = 30;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
-    const centerY = padT + plotH / 2;
-    const peakEnv = carrierAmp * (1 + modIndex);
-    const maxVoltage =
-      peakEnv <= 4.2 ? 5 : peakEnv <= 10.5 ? 12 : peakEnv <= 21 ? 24 : 28;
-    const yTicks =
-      maxVoltage === 5
-        ? [-4, -2, 2, 4]
-        : maxVoltage === 12
-        ? [-10, -5, 5, 10]
-        : maxVoltage === 24
-        ? [-20, -10, 10, 20]
-        : [-24, -12, 12, 24];
-    const yScale = (plotH / 2) / maxVoltage;
-
-    // Background Grid
-    ctx.strokeStyle = '#EFEFEA';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-
-    // Horizontal grid lines
-    yTicks.forEach((v) => {
-      const y = centerY - v * yScale;
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(width - padR, y);
-      ctx.stroke();
-
-      ctx.fillStyle = '#A8A69E';
-      ctx.font = '10px monospace';
-      ctx.textAlign = 'right';
-      ctx.fillText(`${v > 0 ? '+' : ''}${v}V`, padL - 6, y + 3);
-    });
-
-    // Baseline axis
-    ctx.setLineDash([]);
-    ctx.strokeStyle = '#8A8882';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(padL, centerY);
-    ctx.lineTo(width - padR, centerY);
-    ctx.stroke();
-
-    // 0V label
-    ctx.fillStyle = '#585651';
-    ctx.font = '10px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText('0V', padL - 6, centerY + 3);
-
-    // Time window: 2.0 ms (0.002 s) visible across plotW so ~2 cycles of 1 kHz fm are clear
-    const timeSpan = 0.002;
-    const tOffset = time * 0.0003;
-    const fmHz = messageFreq * 1000;
-    // Scale carrier display rate proportionally to fc within sub-pixel Nyquist limits to avoid aliasing
-    const visualCarrierHz = (carrierFreq / 1000) * 32000;
-
-    // Overmodulation shading (where 1 + μ cos(2π fm t) < 0)
-    if (isOvermodulated) {
-      ctx.fillStyle = 'rgba(220, 38, 38, 0.08)';
-      let inInversion = false;
-      let startX = padL;
-
-      for (let px = 0; px <= plotW; px += 2) {
-        const t = (px / plotW) * timeSpan + tOffset;
-        const envVal = 1 + modIndex * Math.cos(2 * Math.PI * fmHz * t);
-        const x = padL + px;
-
-        if (envVal < 0 && !inInversion) {
-          inInversion = true;
-          startX = x;
-        } else if (envVal >= 0 && inInversion) {
-          inInversion = false;
-          ctx.fillRect(startX, padT, x - startX, plotH);
-        }
-      }
-      if (inInversion) {
-        ctx.fillRect(startX, padT, width - padR - startX, plotH);
-      }
-    }
-
-    // Envelope curves: +Ac[1 + μ m(t)] and -Ac[1 + μ m(t)]
-    if (showEnvelopes) {
-      // Upper envelope
-      ctx.beginPath();
-      ctx.strokeStyle = '#C85A32';
-      ctx.lineWidth = 1.75;
-      ctx.setLineDash([4, 3]);
-
-      for (let px = 0; px <= plotW; px += 2) {
-        const t = (px / plotW) * timeSpan + tOffset;
-        const env = carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
-        const x = padL + px;
-        const y = centerY - env * yScale;
-        if (px === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-
-      // Lower envelope (symmetric inverted)
-      ctx.beginPath();
-      ctx.strokeStyle = '#C85A32';
-      ctx.lineWidth = 1.75;
-      ctx.setLineDash([4, 3]);
-
-      for (let px = 0; px <= plotW; px += 2) {
-        const t = (px / plotW) * timeSpan + tOffset;
-        const env = carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
-        const x = padL + px;
-        const y = centerY + env * yScale;
-        if (px === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Baseband reference m(t) overlay
-    if (showBaseband) {
-      ctx.beginPath();
-      ctx.strokeStyle = '#2563EB';
-      ctx.lineWidth = 1.75;
-      ctx.setLineDash([6, 4]);
-
-      for (let px = 0; px <= plotW; px += 2) {
-        const t = (px / plotW) * timeSpan + tOffset;
-        const mVal = carrierAmp * Math.cos(2 * Math.PI * fmHz * t);
-        const x = padL + px;
-        const y = centerY - mVal * yScale;
-        if (px === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Modulated Carrier Waveform: s(t) = Ac[1 + μ m(t)] cos(2π fc t)
-    ctx.beginPath();
-    ctx.strokeStyle = showCarrierOnly ? '#585651' : '#1A1917';
-    ctx.lineWidth = 1.5;
-
-    for (let px = 0; px <= plotW; px += 0.25) {
-      const t = (px / plotW) * timeSpan + tOffset;
-      const env = showCarrierOnly
-        ? carrierAmp
-        : carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
-      const s = env * Math.cos(2 * Math.PI * visualCarrierHz * t);
-      const x = padL + px;
-      const y = centerY - s * yScale;
-
-      if (px === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-
-    // Simulated Diode + RC Envelope Detector Output
-    if (showEnvelopeDetector) {
-      ctx.beginPath();
-      ctx.strokeStyle = '#059669';
-      ctx.lineWidth = 2.25;
-
-      // Simulate half-wave diode rectification + RC discharge over dense time steps
-      const totalSteps = Math.max(400, Math.ceil(plotW * 2));
-      const dtStep = timeSpan / totalSteps;
-      // RC time constant chosen between 1/ωc and 1/ωm
-      const rcTau = 1 / (2 * Math.PI * Math.max(fmHz * 6, 4000));
-      const decayFactor = Math.exp(-dtStep / rcTau);
-      let vCap = Math.abs(
-        showCarrierOnly
-          ? carrierAmp
-          : carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * tOffset))
-      );
-
-      for (let i = 0; i <= totalSteps; i++) {
-        const px = (i / totalSteps) * plotW;
-        const t = (px / plotW) * timeSpan + tOffset;
-        const env = showCarrierOnly
-          ? carrierAmp
-          : carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
-        const sRect = Math.max(0, env * Math.cos(2 * Math.PI * visualCarrierHz * t));
-        vCap = Math.max(sRect, vCap * decayFactor);
-
-        const x = padL + px;
-        const y = centerY - vCap * yScale;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-    }
-
-    // Time Axis Label
-    ctx.fillStyle = '#585651';
-    ctx.font = '10px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText('Time t → (0–2.0 ms)', width - padR, centerY + 18);
-
-    // Live Legend Inside Canvas
-    ctx.textAlign = 'left';
-    ctx.font = '10px monospace';
-    let legendX = padL + 8;
-    ctx.fillStyle = '#1A1917';
-    ctx.fillText('s(t): AM Wave', legendX, padT + 14);
-    legendX += 108;
-
-    if (showEnvelopes) {
-      ctx.fillStyle = '#C85A32';
-      ctx.fillText('±E(t): Envelope', legendX, padT + 14);
-      legendX += 112;
-    }
-
-    if (showBaseband) {
-      ctx.fillStyle = '#2563EB';
-      ctx.fillText('m(t): Baseband', legendX, padT + 14);
-      legendX += 108;
-    }
-
-    if (showEnvelopeDetector) {
-      ctx.fillStyle = '#059669';
-      ctx.fillText('v_det(t): Diode+RC', legendX, padT + 14);
-    }
-
-    ctx.restore();
-  }, [
-    modIndex,
-    carrierFreq,
-    messageFreq,
-    carrierAmp,
-    showEnvelopes,
-    showCarrierOnly,
-    showBaseband,
-    showEnvelopeDetector,
-    time,
-    isOvermodulated,
-  ]);
-
-  // Draw Frequency-Domain Spectrum Canvas
-  const drawFreqDomain = useCallback(() => {
-    const canvas = freqCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-
-    if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-    }
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, width, height);
-
-    const padL = 40;
-    const padR = 24;
-    const padT = 30;
-    const padB = 34;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
-    const baseY = padT + plotH;
-
-    // Frequency display window centered around fc (kHz)
-    const span =
-      messageFreq <= 0.6
-        ? 3
-        : messageFreq <= 1.5
-        ? 6
-        : messageFreq <= 3.0
-        ? 12
-        : 20;
-    const halfSpan = span / 2;
-    const minFreq = carrierFreq - halfSpan;
-    const fScale = plotW / span;
-
-    // Baseline frequency axis
-    ctx.strokeStyle = '#8A8882';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(padL, baseY);
-    ctx.lineTo(width - padR, baseY);
-    ctx.stroke();
-
-    // Frequency tick marks (kHz)
-    const tickStep = span === 3 ? 0.5 : span === 6 ? 1 : span === 12 ? 2 : 4;
-    const lsbFreq = carrierFreq - messageFreq;
-    const usbFreq = carrierFreq + messageFreq;
-    for (
-      let offset = -halfSpan + tickStep;
-      offset <= halfSpan - tickStep + 1e-6;
-      offset += tickStep
-    ) {
-      const f = carrierFreq + offset;
-      const x = padL + (f - minFreq) * fScale;
-      ctx.beginPath();
-      ctx.moveTo(x, baseY);
-      ctx.lineTo(x, baseY + 4);
-      ctx.stroke();
-
-      const nearSpike =
-        Math.abs(f - carrierFreq) < span * 0.09 ||
-        Math.abs(f - lsbFreq) < span * 0.09 ||
-        Math.abs(f - usbFreq) < span * 0.09;
-      if (!nearSpike) {
-        ctx.fillStyle = '#8A8882';
-        ctx.font = '10px monospace';
-        ctx.textAlign = 'center';
-        const label = Number.isInteger(f) ? `${f}` : f.toFixed(1);
-        ctx.fillText(`${label} kHz`, x, baseY + 16);
-      }
-    }
-
-    // Spectral Line Heights
-    const ampScale = (plotH * 0.75) / (carrierAmp * 0.65);
-    const carrierHeight = (carrierAmp / 2) * ampScale;
-    const sidebandHeight = ((modIndex * carrierAmp) / 4) * ampScale;
-
-    const fcX = padL + (carrierFreq - minFreq) * fScale;
-    const lsbX = padL + (lsbFreq - minFreq) * fScale;
-    const usbX = padL + (usbFreq - minFreq) * fScale;
-
-    // Draw LSB Spike
-    ctx.beginPath();
-    ctx.strokeStyle = '#585651';
-    ctx.lineWidth = 2.5;
-    ctx.moveTo(lsbX, baseY);
-    ctx.lineTo(lsbX, baseY - sidebandHeight);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(lsbX, baseY - sidebandHeight, 3.5, 0, 2 * Math.PI);
-    ctx.fillStyle = '#585651';
-    ctx.fill();
-
-    ctx.font = '10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#585651';
-    ctx.fillText('LSB', lsbX, baseY - sidebandHeight - 8);
-    ctx.fillText(`${lsbFreq.toFixed(1)} kHz`, lsbX, baseY + 26);
-
-    // Draw Carrier Spike
-    ctx.beginPath();
-    ctx.strokeStyle = '#C85A32';
-    ctx.lineWidth = 3;
-    ctx.moveTo(fcX, baseY);
-    ctx.lineTo(fcX, baseY - carrierHeight);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(fcX, baseY - carrierHeight, 4.5, 0, 2 * Math.PI);
-    ctx.fillStyle = '#C85A32';
-    ctx.fill();
-
-    ctx.font = 'bold 10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#C85A32';
-    ctx.fillText('Carrier (fc)', fcX, baseY - carrierHeight - 10);
-    ctx.fillText(`${carrierFreq.toFixed(1)} kHz`, fcX, baseY + 26);
-
-    // Draw USB Spike
-    ctx.beginPath();
-    ctx.strokeStyle = '#585651';
-    ctx.lineWidth = 2.5;
-    ctx.moveTo(usbX, baseY);
-    ctx.lineTo(usbX, baseY - sidebandHeight);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(usbX, baseY - sidebandHeight, 3.5, 0, 2 * Math.PI);
-    ctx.fillStyle = '#585651';
-    ctx.fill();
-
-    ctx.font = '10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#585651';
-    ctx.fillText('USB', usbX, baseY - sidebandHeight - 8);
-    ctx.fillText(`${usbFreq.toFixed(1)} kHz`, usbX, baseY + 26);
-
-    // Transmission Bandwidth Range Dimension Bar (BT = 2fm)
-    const dimY = baseY - Math.max(carrierHeight, sidebandHeight) - 22;
-    ctx.strokeStyle = '#75736E';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([2, 2]);
-    ctx.beginPath();
-    ctx.moveTo(lsbX, dimY);
-    ctx.lineTo(usbX, dimY);
-    ctx.moveTo(lsbX, dimY - 4);
-    ctx.lineTo(lsbX, dimY + 4);
-    ctx.moveTo(usbX, dimY - 4);
-    ctx.lineTo(usbX, dimY + 4);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = '#1A1917';
-    ctx.font = 'bold 10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(`BT = 2fm = ${bandwidth.toFixed(1)} kHz`, (lsbX + usbX) / 2, dimY - 6);
-
-    ctx.restore();
-  }, [carrierFreq, messageFreq, modIndex, carrierAmp, bandwidth]);
-
-  // Repaint canvases
-  useEffect(() => {
-    if (activeTab === 'modulation') {
-      drawTimeDomain();
-    }
-  }, [drawTimeDomain, activeTab]);
-
-  useEffect(() => {
-    if (activeTab === 'modulation') {
-      drawFreqDomain();
-    }
-  }, [drawFreqDomain, activeTab]);
-
-  // Redraw canvases cleanly on container resize / layout switch (even when paused)
-  useEffect(() => {
-    if (activeTab !== 'modulation') return;
-    const timeCanvas = timeCanvasRef.current;
-    const freqCanvas = freqCanvasRef.current;
-    if (!timeCanvas && !freqCanvas) return;
-
-    const observer = new ResizeObserver(() => {
-      drawTimeDomain();
-      drawFreqDomain();
-    });
-
-    if (timeCanvas) observer.observe(timeCanvas);
-    if (freqCanvas) observer.observe(freqCanvas);
-
-    return () => observer.disconnect();
-  }, [drawTimeDomain, drawFreqDomain, controllerPos, activeTab]);
 
   const handleResetParameters = () => {
     setModIndex(0.75);
@@ -768,188 +919,204 @@ export const Module2_1_CAM: React.FC<Module2_1_CAMProps> = ({
           const graphsColumn = (
             <div className={isSideBySide ? 'flex flex-col gap-4 lg:h-full lg:overflow-hidden' : 'flex flex-col gap-5'}>
               {/* Visualizer Card 1: Time Domain Oscilloscope */}
-              <div
-                className={`bg-white rounded-lg border border-[#E6E4DD] shadow-xs flex flex-col ${
-                  isSideBySide ? 'p-4 lg:flex-[56_1_0%] lg:min-h-0 lg:overflow-hidden' : 'p-4 sm:p-5'
-                }`}
-              >
-                <div className={`flex flex-wrap items-center justify-between border-b border-[#E6E4DD] gap-2 shrink-0 ${isSideBySide ? 'pb-2 mb-2' : 'pb-3 mb-3'}`}>
-                <div className="flex items-center gap-2">
-                  <ModuleGlyph id="cam" className="w-4 h-4" accent={true} />
-                  <h2 className="text-xs font-bold tracking-tight text-[#1A1917] uppercase font-mono">
-                    Time-Domain Waveform & Envelope
-                  </h2>
-                </div>
-
-                {/* Toolbar controls */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsPlaying(!isPlaying)}
-                    className={`px-2.5 py-1 rounded text-xs font-mono font-semibold transition-colors flex items-center gap-1 cursor-pointer border ${
-                      isPlaying
-                        ? 'bg-[#1A1917] text-white border-[#1A1917]'
-                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
-                    }`}
-                  >
-                    {isPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 fill-current" />}
-                    <span>{isPlaying ? 'Pause' : 'Play'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleResetParameters}
-                    className="p-1 bg-white border border-[#E6E4DD] rounded text-[#585651] hover:text-[#1A1917] transition-colors shadow-2xs cursor-pointer"
-                    title="Reset parameters to defaults"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                  </button>
-
-                  <div className="flex items-center gap-0.5 bg-[#FAF9F6] border border-[#E6E4DD] rounded p-0.5 text-[11px] font-mono">
-                    {['0.5×', '1×', '2×'].map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => setSpeed(s)}
-                        className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          speed === s ? 'bg-[#1A1917] text-white font-bold' : 'text-[#75736E]'
-                        }`}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Time Canvas */}
-              <div
-                className={`relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden ${
+              <InteractiveDiagramViewport
+                title="Time-Domain Waveform & Envelope"
+                icon={<ModuleGlyph id="cam" className="w-4 h-4" accent={true} />}
+                plotPadding={TIME_PLOT_PADDING}
+                maxZoom={30}
+                cardClassName={
+                  isSideBySide
+                    ? 'p-4 lg:flex-[56_1_0%] lg:min-h-0 lg:overflow-hidden'
+                    : 'p-4 sm:p-5'
+                }
+                headerClassName={isSideBySide ? 'pb-2 mb-2' : 'pb-3 mb-3'}
+                viewportClassName={
                   isSideBySide ? 'h-56 lg:flex-1 lg:min-h-[120px]' : 'h-64 sm:h-72'
-                }`}
+                }
+                headerExtra={
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsPlaying(!isPlaying)}
+                      className={`px-2.5 py-1 rounded text-xs font-mono font-semibold transition-colors flex items-center gap-1 cursor-pointer border ${
+                        isPlaying
+                          ? 'bg-[#1A1917] text-white border-[#1A1917]'
+                          : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                      }`}
+                    >
+                      {isPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 fill-current" />}
+                      <span>{isPlaying ? 'Pause' : 'Play'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleResetParameters}
+                      className="p-1 bg-white border border-[#E6E4DD] rounded text-[#585651] hover:text-[#1A1917] transition-colors shadow-2xs cursor-pointer"
+                      title="Reset parameters to defaults"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+
+                    <div className="flex items-center gap-0.5 bg-[#FAF9F6] border border-[#E6E4DD] rounded p-0.5 text-[11px] font-mono">
+                      {['0.5×', '1×', '2×'].map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setSpeed(s)}
+                          className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                            speed === s ? 'bg-[#1A1917] text-white font-bold' : 'text-[#75736E]'
+                          }`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                }
+                footer={
+                  <>
+                    {/* Overmodulation Warning Callout */}
+                    {isOvermodulated && (
+                      <div className={`${isSideBySide ? 'mt-2 p-2.5' : 'mt-3 p-3'} bg-red-50 border border-red-200 rounded-md flex items-center gap-2.5 text-xs text-red-800`}>
+                        <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                        <span>
+                          <strong>Overmodulation Alert (μ = {modIndex.toFixed(2)} &gt; 1.0):</strong> The envelope A<sub>c</sub>[1 + μ m(t)] crosses below zero (shaded red). Simple diode envelope detectors cannot track the negative excursion and will output severe non-linear harmonic distortion.
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Live Oscilloscope Peak Readouts */}
+                    <div className={`${isSideBySide ? 'mt-2' : 'mt-3'} px-3 py-2 bg-[#FAF9F6] border border-[#E6E4DD] rounded-md flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#585651]`}>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                        <span>
+                          A<sub>max</sub> = A<sub>c</sub>(1 + μ) = <strong className="text-[#1A1917]">{aMax.toFixed(2)} V</strong>
+                        </span>
+                        <span>
+                          A<sub>min</sub> = A<sub>c</sub>|1 − μ| = <strong className="text-[#1A1917]">{aMin.toFixed(2)} V</strong>
+                        </span>
+                      </div>
+                      {modIndex <= 1.0 ? (
+                        <span className="text-[#C85A32] font-semibold">
+                          μ = (A<sub>max</sub> − A<sub>min</sub>) / (A<sub>max</sub> + A<sub>min</sub>) = {measuredMu.toFixed(2)}
+                        </span>
+                      ) : (
+                        <span className="text-red-700 font-semibold">
+                          Phase Reversal: |1 − μ| &gt; 0 (μ &gt; 1)
+                        </span>
+                      )}
+                    </div>
+
+                    {/* View options */}
+                    <div className={`${isSideBySide ? 'mt-2 pt-2' : 'mt-3 pt-3'} border-t border-[#E6E4DD] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#585651]`}>
+                      <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={showEnvelopes}
+                          onChange={(e) => setShowEnvelopes(e.target.checked)}
+                          className="accent-[#C85A32] rounded"
+                        />
+                        <span>Show Envelope Bounds ±E(t)</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={showCarrierOnly}
+                          onChange={(e) => setShowCarrierOnly(e.target.checked)}
+                          className="accent-[#C85A32] rounded"
+                        />
+                        <span>Carrier Only (Unmodulated)</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={showBaseband}
+                          onChange={(e) => setShowBaseband(e.target.checked)}
+                          className="accent-[#2563EB] rounded"
+                        />
+                        <span>Show Baseband m(t)</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={showEnvelopeDetector}
+                          onChange={(e) => setShowEnvelopeDetector(e.target.checked)}
+                          className="accent-[#059669] rounded"
+                        />
+                        <span>Diode Envelope Detector</span>
+                      </label>
+                    </div>
+                  </>
+                }
               >
-                <canvas ref={timeCanvasRef} className="w-full h-full block" />
-              </div>
-
-              {/* Overmodulation Warning Callout */}
-              {isOvermodulated && (
-                <div className={`${isSideBySide ? 'mt-2 p-2.5' : 'mt-3 p-3'} bg-red-50 border border-red-200 rounded-md flex items-center gap-2.5 text-xs text-red-800 shrink-0`}>
-                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                  <span>
-                    <strong>Overmodulation Alert (μ = {modIndex.toFixed(2)} &gt; 1.0):</strong> The envelope A<sub>c</sub>[1 + μ m(t)] crosses below zero (shaded red). Simple diode envelope detectors cannot track the negative excursion and will output severe non-linear harmonic distortion.
-                  </span>
-                </div>
-              )}
-
-              {/* Live Oscilloscope Peak Readouts */}
-              <div className={`${isSideBySide ? 'mt-2' : 'mt-3'} px-3 py-2 bg-[#FAF9F6] border border-[#E6E4DD] rounded-md flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#585651] shrink-0`}>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span>
-                    A<sub>max</sub> = A<sub>c</sub>(1 + μ) = <strong className="text-[#1A1917]">{aMax.toFixed(2)} V</strong>
-                  </span>
-                  <span>
-                    A<sub>min</sub> = A<sub>c</sub>|1 − μ| = <strong className="text-[#1A1917]">{aMin.toFixed(2)} V</strong>
-                  </span>
-                </div>
-                {modIndex <= 1.0 ? (
-                  <span className="text-[#C85A32] font-semibold">
-                    μ = (A<sub>max</sub> − A<sub>min</sub>) / (A<sub>max</sub> + A<sub>min</sub>) = {measuredMu.toFixed(2)}
-                  </span>
-                ) : (
-                  <span className="text-red-700 font-semibold">
-                    Phase Reversal: |1 − μ| &gt; 0 (μ &gt; 1)
-                  </span>
+                {(vp) => (
+                  <CamTimeDomainCanvas
+                    vp={vp}
+                    modIndex={modIndex}
+                    carrierFreq={carrierFreq}
+                    messageFreq={messageFreq}
+                    carrierAmp={carrierAmp}
+                    showEnvelopes={showEnvelopes}
+                    showCarrierOnly={showCarrierOnly}
+                    showBaseband={showBaseband}
+                    showEnvelopeDetector={showEnvelopeDetector}
+                    time={time}
+                    isOvermodulated={isOvermodulated}
+                  />
                 )}
-              </div>
+              </InteractiveDiagramViewport>
 
-              {/* View options */}
-              <div className={`${isSideBySide ? 'mt-2 pt-2' : 'mt-3 pt-3'} border-t border-[#E6E4DD] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#585651] shrink-0`}>
-                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={showEnvelopes}
-                    onChange={(e) => setShowEnvelopes(e.target.checked)}
-                    className="accent-[#C85A32] rounded"
-                  />
-                  <span>Show Envelope Bounds ±E(t)</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={showCarrierOnly}
-                    onChange={(e) => setShowCarrierOnly(e.target.checked)}
-                    className="accent-[#C85A32] rounded"
-                  />
-                  <span>Carrier Only (Unmodulated)</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={showBaseband}
-                    onChange={(e) => setShowBaseband(e.target.checked)}
-                    className="accent-[#2563EB] rounded"
-                  />
-                  <span>Show Baseband m(t)</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={showEnvelopeDetector}
-                    onChange={(e) => setShowEnvelopeDetector(e.target.checked)}
-                    className="accent-[#059669] rounded"
-                  />
-                  <span>Diode Envelope Detector</span>
-                </label>
-              </div>
-            </div>
-
-            {/* Visualizer Card 2: Frequency Spectrum Canvas */}
-            <div
-              className={`bg-white rounded-lg border border-[#E6E4DD] shadow-xs flex flex-col ${
-                isSideBySide ? 'p-4 lg:flex-[44_1_0%] lg:min-h-0 lg:overflow-hidden' : 'p-4 sm:p-5'
-              }`}
-            >
-              <div className={`flex items-center justify-between border-b border-[#E6E4DD] shrink-0 ${isSideBySide ? 'pb-2 mb-2' : 'pb-3 mb-3'}`}>
-                <div className="flex items-center gap-2">
-                  <ModuleGlyph id="fourier" className="w-4 h-4" accent={true} />
-                  <h2 className="text-xs font-bold tracking-tight text-[#1A1917] uppercase font-mono">
-                    Double-Sideband Line Spectrum |S(f)|
-                  </h2>
-                </div>
-                <span className="text-[11px] font-mono text-[#75736E]">
-                  Transmission Bandwidth: B<sub>T</sub> = 2f<sub>m</sub> = {bandwidth.toFixed(1)} kHz
-                </span>
-              </div>
-
-              {/* Frequency Canvas */}
-              <div
-                className={`relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden ${
+              {/* Visualizer Card 2: Frequency Spectrum Canvas */}
+              <InteractiveDiagramViewport
+                title="Double-Sideband Line Spectrum |S(f)|"
+                icon={<ModuleGlyph id="fourier" className="w-4 h-4" accent={true} />}
+                plotPadding={FREQ_PLOT_PADDING}
+                maxZoom={30}
+                cardClassName={
+                  isSideBySide
+                    ? 'p-4 lg:flex-[44_1_0%] lg:min-h-0 lg:overflow-hidden'
+                    : 'p-4 sm:p-5'
+                }
+                headerClassName={isSideBySide ? 'pb-2 mb-2' : 'pb-3 mb-3'}
+                viewportClassName={
                   isSideBySide ? 'h-44 lg:flex-1 lg:min-h-[120px]' : 'h-44 sm:h-52'
-                }`}
+                }
+                headerExtra={
+                  <span className="text-[11px] font-mono text-[#75736E]">
+                    Transmission Bandwidth: B<sub>T</sub> = 2f<sub>m</sub> = {bandwidth.toFixed(1)} kHz
+                  </span>
+                }
+                footer={
+                  <div className={`${isSideBySide ? 'mt-2.5' : 'mt-4'} grid grid-cols-3 gap-2 text-center text-xs font-mono`}>
+                    <div className="p-2 bg-[#FAF9F6] border border-[#E6E4DD] rounded">
+                      <div className="text-[10px] text-[#75736E]">LOWER SIDEBAND (LSB)</div>
+                      <div className="font-bold text-[#1A1917] mt-0.5">{(carrierFreq - messageFreq).toFixed(1)} kHz</div>
+                      <div className="text-[10px] text-[#8A8882]">Amp: {((modIndex * carrierAmp) / 4).toFixed(2)} V</div>
+                    </div>
+                    <div className="p-2 bg-[#FBF4F0] border border-[#C85A32]/30 rounded">
+                      <div className="text-[10px] text-[#C85A32] font-semibold">CARRIER COMPONENT</div>
+                      <div className="font-bold text-[#C85A32] mt-0.5">{carrierFreq.toFixed(1)} kHz</div>
+                      <div className="text-[10px] text-[#C85A32]/80">Amp: {(carrierAmp / 2).toFixed(2)} V</div>
+                    </div>
+                    <div className="p-2 bg-[#FAF9F6] border border-[#E6E4DD] rounded">
+                      <div className="text-[10px] text-[#75736E]">UPPER SIDEBAND (USB)</div>
+                      <div className="font-bold text-[#1A1917] mt-0.5">{(carrierFreq + messageFreq).toFixed(1)} kHz</div>
+                      <div className="text-[10px] text-[#8A8882]">Amp: {((modIndex * carrierAmp) / 4).toFixed(2)} V</div>
+                    </div>
+                  </div>
+                }
               >
-                <canvas ref={freqCanvasRef} className="w-full h-full block" />
-              </div>
-
-              {/* Spectral Decomposition Summary */}
-              <div className={`${isSideBySide ? 'mt-2.5' : 'mt-4'} grid grid-cols-3 gap-2 text-center text-xs font-mono shrink-0`}>
-                <div className="p-2 bg-[#FAF9F6] border border-[#E6E4DD] rounded">
-                  <div className="text-[10px] text-[#75736E]">LOWER SIDEBAND (LSB)</div>
-                  <div className="font-bold text-[#1A1917] mt-0.5">{(carrierFreq - messageFreq).toFixed(1)} kHz</div>
-                  <div className="text-[10px] text-[#8A8882]">Amp: {((modIndex * carrierAmp) / 4).toFixed(2)} V</div>
-                </div>
-                <div className="p-2 bg-[#FBF4F0] border border-[#C85A32]/30 rounded">
-                  <div className="text-[10px] text-[#C85A32] font-semibold">CARRIER COMPONENT</div>
-                  <div className="font-bold text-[#C85A32] mt-0.5">{carrierFreq.toFixed(1)} kHz</div>
-                  <div className="text-[10px] text-[#C85A32]/80">Amp: {(carrierAmp / 2).toFixed(2)} V</div>
-                </div>
-                <div className="p-2 bg-[#FAF9F6] border border-[#E6E4DD] rounded">
-                  <div className="text-[10px] text-[#75736E]">UPPER SIDEBAND (USB)</div>
-                  <div className="font-bold text-[#1A1917] mt-0.5">{(carrierFreq + messageFreq).toFixed(1)} kHz</div>
-                  <div className="text-[10px] text-[#8A8882]">Amp: {((modIndex * carrierAmp) / 4).toFixed(2)} V</div>
-                </div>
-              </div>
+                {(vp) => (
+                  <CamSpectrumCanvas
+                    vp={vp}
+                    carrierFreq={carrierFreq}
+                    messageFreq={messageFreq}
+                    modIndex={modIndex}
+                    carrierAmp={carrierAmp}
+                    bandwidth={bandwidth}
+                  />
+                )}
+              </InteractiveDiagramViewport>
             </div>
-          </div>
           );
 
           // Interactive Control Deck

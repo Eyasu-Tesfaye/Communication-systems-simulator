@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Play,
   Pause,
@@ -13,6 +13,17 @@ import {
   Gauge,
 } from 'lucide-react';
 import { MathView } from '../../components/MathView';
+import {
+  InteractiveDiagramViewport,
+  DiagramViewportContext,
+  PlotPadding,
+  computeNiceTicks,
+  formatVoltageTick,
+  formatTimeTick,
+} from './InteractiveDiagramViewport';
+
+const SCOPE_PLOT_PADDING: PlotPadding = { top: 26, right: 20, bottom: 32, left: 54 };
+const SCHEMATIC_BASE_SIZE = { width: 820, height: 250 };
 
 export type DemodControllerPos = 'below' | 'top' | 'left' | 'right';
 
@@ -40,6 +51,428 @@ interface DemodSimulationPoint {
   envIdeal: number; // Ac * (1 + mu * cos(2*pi*fm*t)) — ideal baseband reference
   forwardBiased: boolean; // diode conduction state at this instant
 }
+
+function simulateDemodWindow(
+  carrierAmp: number,
+  modIndex: number,
+  fmHz: number,
+  fcHz: number,
+  carrierFreq: number,
+  rcUs: number,
+  time: number,
+  u0 = 0,
+  u1 = 1,
+  visSteps = 1200
+): { points: DemodSimulationPoint[]; timeSpan: number; tWinMin: number; tWinMax: number } {
+  const timeSpan = 2.0 / fmHz; // Always represent 2 full cycles of m(t) at 1x
+  const tOffset = time * (0.3 / fmHz);
+  const tWinMin = u0 * timeSpan;
+  const tWinMax = u1 * timeSpan;
+  const tWinSpan = Math.max(1e-12, tWinMax - tWinMin);
+
+  const visualCarrierCycles = Math.round(42 * Math.pow(carrierFreq / 1000, 0.32));
+  const visualCarrierHz = visualCarrierCycles / timeSpan;
+  const tCarrierVis = 1 / visualCarrierHz;
+  const tCarrierReal = 1 / fcHz;
+
+  const rcSec = rcUs * 1e-6;
+  const tauRippleSec = rcSec * (tCarrierVis / (tCarrierReal * 2.2));
+  const tauRippleSafe = Math.max(tauRippleSec, 1e-12);
+
+  // Stage 1: Warm up for 1 full message cycle before 0, then advance cleanly to tWinMin
+  const baseSteps = 1200;
+  const dtPre = timeSpan / baseSteps;
+  const macroDecayPre = Math.exp(-dtPre / rcSec);
+  const rippleDecayPre = Math.exp(-dtPre / tauRippleSafe);
+
+  const warmupSteps = Math.floor(baseSteps / 2);
+  const preWindowSteps = Math.max(0, Math.round(u0 * baseSteps));
+  const tStart = tOffset - warmupSteps * dtPre;
+  const initEnv = Math.abs(carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * tStart)));
+  let vMacro = initEnv;
+  let vRipple = initEnv;
+
+  const totalPreSteps = warmupSteps + preWindowSteps;
+  for (let i = 1; i <= totalPreSteps; i++) {
+    const t = tStart + i * dtPre;
+    const envIdeal = carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
+    const envAbs = Math.abs(envIdeal);
+    const s = envIdeal * Math.cos(2 * Math.PI * visualCarrierHz * t);
+    const vRect = Math.max(0, s);
+    vMacro = Math.max(envAbs, vMacro * macroDecayPre);
+    vRipple = Math.max(vRect, vRipple * rippleDecayPre);
+  }
+
+  // Stage 2: High-resolution simulation across the active zoomed window [tWinMin, tWinMax]
+  const dtVis = tWinSpan / visSteps;
+  const macroDecayVis = Math.exp(-dtVis / rcSec);
+  const rippleDecayVis = Math.exp(-dtVis / tauRippleSafe);
+  const points: DemodSimulationPoint[] = new Array(visSteps + 1);
+
+  for (let i = 0; i <= visSteps; i++) {
+    const tRel = tWinMin + i * dtVis;
+    const t = tOffset + tRel;
+    const envIdeal = carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
+    const envAbs = Math.abs(envIdeal);
+    const s = envIdeal * Math.cos(2 * Math.PI * visualCarrierHz * t);
+    const vRect = Math.max(0, s);
+
+    if (i > 0) {
+      vMacro = Math.max(envAbs, vMacro * macroDecayVis);
+      vRipple = Math.max(vRect, vRipple * rippleDecayVis);
+    }
+
+    const clipExcess = Math.max(0, vMacro - envAbs);
+    const blend = Math.exp(-clipExcess / Math.max(0.14 * carrierAmp, 0.05));
+    const vOut = Math.max(vRipple, vMacro - (envAbs - vRipple) * blend);
+
+    const isDiodeConducting =
+      vRect > 0.02 * carrierAmp &&
+      vRect >= vOut - 0.04 * carrierAmp &&
+      clipExcess < 0.03 * carrierAmp;
+
+    points[i] = {
+      t: tRel,
+      s,
+      vRect,
+      vOut,
+      envIdeal,
+      forwardBiased: isDiodeConducting,
+    };
+  }
+
+  return { points, timeSpan, tWinMin, tWinMax };
+}
+
+interface DemodOscilloscopeCanvasProps {
+  vp: DiagramViewportContext;
+  carrierAmp: number;
+  modIndex: number;
+  fmHz: number;
+  fcHz: number;
+  carrierFreq: number;
+  rcUs: number;
+  time: number;
+  showAmWave: boolean;
+  showRectified: boolean;
+  showRcOutput: boolean;
+  showBasebandRef: boolean;
+  probeFrac: number;
+  isDiodeForward: boolean;
+}
+
+const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
+  vp,
+  carrierAmp,
+  modIndex,
+  fmHz,
+  fcHz,
+  carrierFreq,
+  rcUs,
+  time,
+  showAmWave,
+  showRectified,
+  showRcOutput,
+  showBasebandRef,
+  probeFrac,
+  isDiodeForward,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const width = vp.width > 0 ? vp.width : canvas.clientWidth;
+    const height = vp.height > 0 ? vp.height : canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, height);
+
+    const { left: padL, right: padR, top: padT, bottom: padB } = SCOPE_PLOT_PADDING;
+    const plotW = Math.max(1, width - padL - padR);
+    const plotH = Math.max(1, height - padT - padB);
+
+    const visSteps = Math.max(1200, Math.ceil(plotW * 2));
+    const { points, timeSpan, tWinMin, tWinMax } = simulateDemodWindow(
+      carrierAmp,
+      modIndex,
+      fmHz,
+      fcHz,
+      carrierFreq,
+      rcUs,
+      time,
+      vp.view.u0,
+      vp.view.u1,
+      visSteps
+    );
+    const n = points.length;
+    if (n < 2) {
+      ctx.restore();
+      return;
+    }
+
+    const tWinSpan = Math.max(1e-12, tWinMax - tWinMin);
+
+    // Base Y domain preserves original 56% 0V headroom at 1x zoom
+    const peakEnv = carrierAmp * (1 + modIndex);
+    const maxV = peakEnv <= 4.5 ? 5 : peakEnv <= 10.5 ? 12 : peakEnv <= 21 ? 24 : 28;
+    const yMaxBase = maxV * 1.03;
+    const yMinBase = -yMaxBase * (0.44 / 0.56);
+
+    const yMin = yMinBase + vp.view.v0 * (yMaxBase - yMinBase);
+    const yMax = yMinBase + vp.view.v1 * (yMaxBase - yMinBase);
+    const ySpan = Math.max(1e-6, yMax - yMin);
+
+    const xOfT = (tRel: number) => padL + ((tRel - tWinMin) / tWinSpan) * plotW;
+    const yOfV = (v: number) => padT + ((yMax - v) / ySpan) * plotH;
+
+    // Dynamic Horizontal Grid & Voltage Ticks
+    const yTicks = computeNiceTicks(yMin, yMax, vp.isExpanded ? 8 : 5);
+    ctx.strokeStyle = '#EFEFEA';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.font = '10px JetBrains Mono, monospace';
+
+    yTicks.forEach((v) => {
+      if (Math.abs(v) < ySpan * 1e-4) return;
+      const y = yOfV(v);
+      if (y < padT - 1 || y > padT + plotH + 1) return;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(width - padR, y);
+      ctx.stroke();
+
+      ctx.fillStyle = '#A8A69E';
+      ctx.textAlign = 'right';
+      ctx.fillText(formatVoltageTick(v, ySpan), padL - 6, y + 3);
+    });
+
+    // Dynamic Vertical Time Grid & X Ticks
+    const xTicks = computeNiceTicks(tWinMin, tWinMax, vp.isExpanded ? 9 : 5);
+    xTicks.forEach((tRel) => {
+      const x = xOfT(tRel);
+      if (x < padL - 1 || x > width - padR + 1) return;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = '#8A8882';
+      ctx.textAlign = 'center';
+      ctx.fillText(formatTimeTick(tRel, tWinSpan), x, padT + plotH + 14);
+    });
+
+    // Bottom X-axis line
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#D6D3CB';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, padT + plotH);
+    ctx.lineTo(width - padR, padT + plotH);
+    ctx.stroke();
+
+    // 0V Baseline Axis (when visible inside zoomed Y window)
+    if (yMin <= 0 && yMax >= 0) {
+      const zeroY = yOfV(0);
+      ctx.strokeStyle = '#8A8882';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(padL, zeroY);
+      ctx.lineTo(width - padR, zeroY);
+      ctx.stroke();
+
+      ctx.fillStyle = '#585651';
+      ctx.textAlign = 'right';
+      ctx.fillText('0V', padL - 6, zeroY + 3);
+    }
+
+    // Clip traces cleanly inside plot bounds
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, plotW, plotH);
+    ctx.clip();
+
+    // Shade overmodulation inversion regions where ideal envelope < 0
+    if (modIndex > 1.0) {
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.08)';
+      let inInv = false;
+      let startX = padL;
+      for (let i = 0; i < n; i++) {
+        const x = padL + (i / (n - 1)) * plotW;
+        if (points[i].envIdeal < 0 && !inInv) {
+          inInv = true;
+          startX = x;
+        } else if (points[i].envIdeal >= 0 && inInv) {
+          inInv = false;
+          ctx.fillRect(startX, padT, x - startX, plotH);
+        }
+      }
+      if (inInv) {
+        ctx.fillRect(startX, padT, width - padR - startX, plotH);
+      }
+    }
+
+    // Trace 1: Incoming AM Wave s(t)
+    if (showAmWave) {
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(26, 25, 23, 0.22)';
+      ctx.lineWidth = 1.15;
+      for (let i = 0; i < n; i++) {
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = yOfV(points[i].s);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // Trace 2: Half-Wave Rectified Diode Output v_rect(t)
+    if (showRectified) {
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(200, 90, 50, 0.65)';
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < n; i++) {
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = yOfV(points[i].vRect);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // Trace 4: Original Baseband Message m(t)
+    if (showBasebandRef) {
+      ctx.beginPath();
+      ctx.strokeStyle = '#2563EB';
+      ctx.lineWidth = 1.75;
+      ctx.setLineDash([6, 4]);
+      for (let i = 0; i < n; i++) {
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = yOfV(points[i].envIdeal);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Trace 3: RC Capacitor Smoothed Output v_out(t)
+    if (showRcOutput) {
+      ctx.beginPath();
+      ctx.strokeStyle = '#059669';
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < n; i++) {
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = yOfV(points[i].vOut);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // Live / Interactive Diode Probe Cursor Line (mapped accurately inside zoomed window)
+    const probeT = probeFrac * timeSpan;
+    if (probeT >= tWinMin - tWinSpan * 0.005 && probeT <= tWinMax + tWinSpan * 0.005) {
+      const localFrac = Math.min(1, Math.max(0, (probeT - tWinMin) / tWinSpan));
+      const localIdx = Math.min(n - 1, Math.max(0, Math.round(localFrac * (n - 1))));
+      const localPt = points[localIdx];
+      const probeX = padL + localFrac * plotW;
+
+      ctx.strokeStyle = isDiodeForward ? 'rgba(5, 150, 105, 0.45)' : 'rgba(180, 83, 9, 0.40)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(probeX, padT);
+      ctx.lineTo(probeX, padT + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (localPt) {
+        const py = yOfV(localPt.vOut);
+        ctx.beginPath();
+        ctx.arc(probeX, py, 4, 0, 2 * Math.PI);
+        ctx.fillStyle = isDiodeForward ? '#059669' : '#D97706';
+        ctx.fill();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore(); // end clip
+
+    // Dynamic Time Window Label
+    ctx.fillStyle = '#585651';
+    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      `t: ${formatTimeTick(tWinMin, tWinSpan)} – ${formatTimeTick(tWinMax, tWinSpan)}`,
+      width - padR,
+      padT + plotH + 26
+    );
+
+    // Compact Inline Canvas Legend
+    ctx.textAlign = 'left';
+    ctx.font = '10px JetBrains Mono, monospace';
+    let lx = padL + 6;
+    const ly = padT - 9;
+
+    if (showAmWave) {
+      ctx.fillStyle = '#75736E';
+      ctx.fillText('s(t) AM Wave', lx, ly);
+      lx += 94;
+    }
+    if (showRectified) {
+      ctx.fillStyle = '#C85A32';
+      ctx.fillText('v_rect(t) Diode', lx, ly);
+      lx += 110;
+    }
+    if (showRcOutput) {
+      ctx.fillStyle = '#059669';
+      ctx.fillText('v_out(t) RC Smoothed', lx, ly);
+      lx += 140;
+    }
+    if (showBasebandRef) {
+      ctx.fillStyle = '#2563EB';
+      ctx.fillText('m(t) Baseband Ref', lx, ly);
+    }
+
+    ctx.restore();
+  }, [
+    vp.width,
+    vp.height,
+    vp.view,
+    vp.isExpanded,
+    carrierAmp,
+    modIndex,
+    fmHz,
+    fcHz,
+    carrierFreq,
+    rcUs,
+    time,
+    showAmWave,
+    showRectified,
+    showRcOutput,
+    showBasebandRef,
+    probeFrac,
+    isDiodeForward,
+  ]);
+
+  return <canvas ref={canvasRef} className="w-full h-full block" />;
+};
 
 type RecoveryStatusKind = 'overmod' | 'ripple' | 'diagonal' | 'optimal';
 
@@ -69,8 +502,6 @@ export const CamEnvelopeDemodTab: React.FC<CamEnvelopeDemodTabProps> = ({
 
   // Interactive hover probe position (0..1 across scope window; null = auto-tracking live probe)
   const [hoverFrac, setHoverFrac] = useState<number | null>(null);
-
-  const scopeCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Design Inequality Calculations (all in microseconds)
   const fcHz = carrierFreq * 1000;
@@ -126,72 +557,11 @@ export const CamEnvelopeDemodTab: React.FC<CamEnvelopeDemodTabProps> = ({
     };
   }, [modIndex, rcUs, rippleThresholdUs, diagClipLimitUs, tauMUs]);
 
-  // Precompute time-domain simulation over 2 complete message cycles
-  const simData = useMemo(() => {
-    const timeSpan = 2.0 / fmHz; // Always display 2 full cycles of m(t)
-    const tOffset = time * (0.3 / fmHz); // Smooth scrolling proportional to message cycle
-    const totalSteps = 1200;
-    const dt = timeSpan / totalSteps;
-
-    // Visual carrier cycles across 2 message cycles: readable individual crests, scales gently with fc
-    const visualCarrierCycles = Math.round(42 * Math.pow(carrierFreq / 1000, 0.32));
-    const visualCarrierHz = visualCarrierCycles / timeSpan;
-    const tCarrierVis = 1 / visualCarrierHz;
-    const tCarrierReal = 1 / fcHz;
-
-    const rcSec = rcUs * 1e-6;
-    // Scale inter-peak visual decay so fractional drop per visual crest matches physical T_c_real / RC
-    const tauRippleSec = rcSec * (tCarrierVis / (tCarrierReal * 2.2));
-
-    const macroDecay = Math.exp(-dt / rcSec);
-    const rippleDecay = Math.exp(-dt / Math.max(tauRippleSec, 1e-12));
-
-    // Warm up for 1 full message cycle prior to window start so left edge is in true steady-state
-    const warmupSteps = Math.floor(totalSteps / 2);
-    const tStart = tOffset - warmupSteps * dt;
-    const initEnv = Math.abs(carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * tStart)));
-    let vMacro = initEnv;
-    let vRipple = initEnv;
-
-    const points: DemodSimulationPoint[] = [];
-
-    for (let i = -warmupSteps; i <= totalSteps; i++) {
-      const tRel = i * dt;
-      const t = tOffset + tRel;
-      const envIdeal = carrierAmp * (1 + modIndex * Math.cos(2 * Math.PI * fmHz * t));
-      const envAbs = Math.abs(envIdeal);
-      const s = envIdeal * Math.cos(2 * Math.PI * visualCarrierHz * t);
-      const vRect = Math.max(0, s);
-
-      // Exact physical macro RC envelope (governs diagonal clipping)
-      vMacro = Math.max(envAbs, vMacro * macroDecay);
-      // Physical inter-peak RC sawtooth (governs carrier ripple)
-      vRipple = Math.max(vRect, vRipple * rippleDecay);
-
-      // Smoothly unify micro-ripple and macro diagonal clipping with zero discontinuity
-      const clipExcess = Math.max(0, vMacro - envAbs);
-      const blend = Math.exp(-clipExcess / Math.max(0.14 * carrierAmp, 0.05));
-      const vOut = Math.max(vRipple, vMacro - (envAbs - vRipple) * blend);
-
-      if (i >= 0) {
-        const isDiodeConducting =
-          vRect > 0.02 * carrierAmp &&
-          vRect >= vOut - 0.04 * carrierAmp &&
-          clipExcess < 0.03 * carrierAmp;
-
-        points.push({
-          t: tRel,
-          s,
-          vRect,
-          vOut,
-          envIdeal,
-          forwardBiased: isDiodeConducting,
-        });
-      }
-    }
-
-    return { points, timeSpan };
-  }, [carrierAmp, modIndex, fmHz, fcHz, carrierFreq, rcUs, time]);
+  // Precompute baseline simulation over 2 complete message cycles for live schematic probe readout
+  const simData = useMemo(
+    () => simulateDemodWindow(carrierAmp, modIndex, fmHz, fcHz, carrierFreq, rcUs, time, 0, 1, 1200),
+    [carrierAmp, modIndex, fmHz, fcHz, carrierFreq, rcUs, time]
+  );
 
   // Active inspection sample index for live Diode Bias state on the schematic
   const probeFrac = hoverFrac !== null ? hoverFrac : 0.72;
@@ -201,267 +571,6 @@ export const CamEnvelopeDemodTab: React.FC<CamEnvelopeDemodTabProps> = ({
   );
   const probeSample = simData.points[probeIdx];
   const isDiodeForward = probeSample ? probeSample.forwardBiased : false;
-
-  // Draw Multi-Stage Oscilloscope Canvas
-  const drawOscilloscope = useCallback(() => {
-    const canvas = scopeCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    if (width === 0 || height === 0) return;
-
-    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-    }
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, width, height);
-
-    const padL = 48;
-    const padR = 20;
-    const padT = 26;
-    const padB = 30;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
-    const centerY = padT + plotH * 0.56; // Slightly lower zero axis so positive rectified/RC region has generous headroom
-
-    const peakEnv = carrierAmp * (1 + modIndex);
-    const maxV = peakEnv <= 4.5 ? 5 : peakEnv <= 10.5 ? 12 : peakEnv <= 21 ? 24 : 28;
-    const yScale = (centerY - padT - 4) / maxV;
-
-    const yTicks =
-      maxV === 5
-        ? [-2, 2, 4]
-        : maxV === 12
-          ? [-5, 5, 10]
-          : maxV === 24
-            ? [-10, 10, 20]
-            : [-12, 12, 24];
-
-    // Horizontal Grid Lines
-    ctx.strokeStyle = '#EFEFEA';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    yTicks.forEach((v) => {
-      const y = centerY - v * yScale;
-      if (y >= padT && y <= padT + plotH) {
-        ctx.beginPath();
-        ctx.moveTo(padL, y);
-        ctx.lineTo(width - padR, y);
-        ctx.stroke();
-
-        ctx.fillStyle = '#A8A69E';
-        ctx.font = '10px JetBrains Mono, monospace';
-        ctx.textAlign = 'right';
-        ctx.fillText(`${v > 0 ? '+' : ''}${v}V`, padL - 6, y + 3);
-      }
-    });
-
-    // Vertical Time Grid Lines (4 divisions)
-    for (let d = 1; d <= 3; d++) {
-      const gx = padL + (d / 4) * plotW;
-      ctx.beginPath();
-      ctx.moveTo(gx, padT);
-      ctx.lineTo(gx, padT + plotH);
-      ctx.stroke();
-    }
-
-    // 0V Baseline Axis
-    ctx.setLineDash([]);
-    ctx.strokeStyle = '#8A8882';
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(padL, centerY);
-    ctx.lineTo(width - padR, centerY);
-    ctx.stroke();
-
-    ctx.fillStyle = '#585651';
-    ctx.font = '10px JetBrains Mono, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText('0V', padL - 6, centerY + 3);
-
-    const { points, timeSpan } = simData;
-    const n = points.length;
-    if (n < 2) {
-      ctx.restore();
-      return;
-    }
-
-    // Shade overmodulation inversion regions where ideal envelope < 0
-    if (modIndex > 1.0) {
-      ctx.fillStyle = 'rgba(220, 38, 38, 0.08)';
-      let inInv = false;
-      let startX = padL;
-      for (let i = 0; i < n; i++) {
-        const x = padL + (i / (n - 1)) * plotW;
-        if (points[i].envIdeal < 0 && !inInv) {
-          inInv = true;
-          startX = x;
-        } else if (points[i].envIdeal >= 0 && inInv) {
-          inInv = false;
-          ctx.fillRect(startX, padT, x - startX, plotH);
-        }
-      }
-      if (inInv) {
-        ctx.fillRect(startX, padT, width - padR - startX, plotH);
-      }
-    }
-
-    // Trace 1: Incoming AM Wave s(t) (faint background reference)
-    if (showAmWave) {
-      ctx.beginPath();
-      ctx.strokeStyle = 'rgba(26, 25, 23, 0.22)';
-      ctx.lineWidth = 1.1;
-      for (let i = 0; i < n; i++) {
-        const x = padL + (i / (n - 1)) * plotW;
-        const y = centerY - points[i].s * yScale;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-    }
-
-    // Trace 2: Half-Wave Rectified Diode Output v_rect(t) = max(0, s(t))
-    if (showRectified) {
-      ctx.beginPath();
-      ctx.strokeStyle = 'rgba(200, 90, 50, 0.65)';
-      ctx.lineWidth = 1.35;
-      for (let i = 0; i < n; i++) {
-        const x = padL + (i / (n - 1)) * plotW;
-        const y = centerY - points[i].vRect * yScale;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-    }
-
-    // Trace 4: Original Baseband Message m(t) (dashed blue ideal envelope reference)
-    if (showBasebandRef) {
-      ctx.beginPath();
-      ctx.strokeStyle = '#2563EB';
-      ctx.lineWidth = 1.75;
-      ctx.setLineDash([6, 4]);
-      for (let i = 0; i < n; i++) {
-        const x = padL + (i / (n - 1)) * plotW;
-        const y = centerY - points[i].envIdeal * yScale;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Trace 3: RC Capacitor Smoothed Output v_out(t)
-    if (showRcOutput) {
-      ctx.beginPath();
-      ctx.strokeStyle = '#059669';
-      ctx.lineWidth = 2.4;
-      for (let i = 0; i < n; i++) {
-        const x = padL + (i / (n - 1)) * plotW;
-        const y = centerY - points[i].vOut * yScale;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-    }
-
-    // Live / Interactive Diode Probe Cursor Line
-    const probeX = padL + (probeIdx / (n - 1)) * plotW;
-    ctx.strokeStyle = isDiodeForward ? 'rgba(5, 150, 105, 0.45)' : 'rgba(180, 83, 9, 0.40)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(probeX, padT);
-    ctx.lineTo(probeX, padT + plotH);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    if (probeSample) {
-      const py = centerY - probeSample.vOut * yScale;
-      ctx.beginPath();
-      ctx.arc(probeX, py, 4, 0, 2 * Math.PI);
-      ctx.fillStyle = isDiodeForward ? '#059669' : '#D97706';
-      ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-
-    // Time Axis Label
-    const spanMs = timeSpan * 1000;
-    const spanLabel = spanMs >= 1 ? `${spanMs.toFixed(2)} ms` : `${(spanMs * 1000).toFixed(0)} μs`;
-    ctx.fillStyle = '#585651';
-    ctx.font = '10px JetBrains Mono, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`Time t → (0–${spanLabel}, 2 cycles of fm)`, width - padR, padT + plotH + 18);
-
-    // Compact Inline Canvas Legend
-    ctx.textAlign = 'left';
-    ctx.font = '10px JetBrains Mono, monospace';
-    let lx = padL + 6;
-    const ly = padT - 9;
-
-    if (showAmWave) {
-      ctx.fillStyle = '#75736E';
-      ctx.fillText('s(t) AM Wave', lx, ly);
-      lx += 94;
-    }
-    if (showRectified) {
-      ctx.fillStyle = '#C85A32';
-      ctx.fillText('v_rect(t) Diode', lx, ly);
-      lx += 110;
-    }
-    if (showRcOutput) {
-      ctx.fillStyle = '#059669';
-      ctx.fillText('v_out(t) RC Smoothed', lx, ly);
-      lx += 140;
-    }
-    if (showBasebandRef) {
-      ctx.fillStyle = '#2563EB';
-      ctx.fillText('m(t) Baseband Ref', lx, ly);
-    }
-
-    ctx.restore();
-  }, [
-    simData,
-    carrierAmp,
-    modIndex,
-    showAmWave,
-    showRectified,
-    showRcOutput,
-    showBasebandRef,
-    probeIdx,
-    probeSample,
-    isDiodeForward,
-  ]);
-
-  useEffect(() => {
-    drawOscilloscope();
-  }, [drawOscilloscope, controllerPos]);
-
-  useEffect(() => {
-    const canvas = scopeCanvasRef.current;
-    if (!canvas) return;
-    const observer = new ResizeObserver(() => drawOscilloscope());
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, [drawOscilloscope, controllerPos]);
-
-  // Interactive hover probe handler on oscilloscope
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const padL = 48;
-    const padR = 20;
-    const plotW = Math.max(1, rect.width - padL - padR);
-    const frac = Math.min(1, Math.max(0, (e.clientX - rect.left - padL) / plotW));
-    setHoverFrac(frac);
-  };
 
   const handleResetDemod = () => {
     setRcUs(50.0);
@@ -539,26 +648,24 @@ export const CamEnvelopeDemodTab: React.FC<CamEnvelopeDemodTabProps> = ({
       }
     >
       {/* Card 1: Interactive Circuit Schematic */}
-      <div
-        className={`bg-white rounded-lg border border-[#E6E4DD] shadow-xs flex flex-col ${
+      <InteractiveDiagramViewport
+        title="DIODE-RC ENVELOPE DETECTOR CIRCUIT"
+        icon={<Cpu className="w-4 h-4 text-[#C85A32]" />}
+        preserveAspectRatio={true}
+        svgBaseSize={SCHEMATIC_BASE_SIZE}
+        maxZoom={30}
+        cardClassName={
           isSideBySide
             ? 'p-3.5 lg:flex-[43_1_0%] lg:min-h-0 lg:overflow-hidden'
             : 'p-4 sm:p-5'
-        }`}
-      >
-        <div
-          className={`flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E4DD] shrink-0 ${
-            isSideBySide ? 'pb-2 mb-2' : 'pb-3 mb-3'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-[#C85A32]" />
-            <h2 className="text-xs font-bold tracking-tight text-[#1A1917] uppercase font-mono">
-              DIODE-RC ENVELOPE DETECTOR CIRCUIT
-            </h2>
-          </div>
-
-          {/* Live Diode State Indicator */}
+        }
+        headerClassName={isSideBySide ? 'pb-2 mb-2' : 'pb-3 mb-3'}
+        viewportClassName={
+          isSideBySide
+            ? 'h-48 lg:flex-1 lg:min-h-[120px]'
+            : 'h-56 sm:h-64'
+        }
+        headerExtra={
           <div
             className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border text-[11px] font-mono font-semibold whitespace-nowrap transition-colors ${
               isDiodeForward
@@ -575,24 +682,35 @@ export const CamEnvelopeDemodTab: React.FC<CamEnvelopeDemodTabProps> = ({
               D1: {isDiodeForward ? 'Forward Biased (Charging C)' : 'Reverse Biased (RC Discharge)'}
             </span>
           </div>
-        </div>
-
-        {/* Clean Engineering SVG Schematic */}
-        <div
-          className={`w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-x-auto ${
-            isSideBySide
-              ? 'p-1.5 sm:p-2 lg:flex-1 lg:min-h-0 flex items-center justify-center'
-              : 'p-2 sm:p-3'
-          }`}
-        >
+        }
+        footer={
+          <div
+            className={`${
+              isSideBySide ? 'mt-2 px-2.5 py-1.5' : 'mt-2.5 px-3 py-2'
+            } bg-[#FAF9F6] border border-[#E6E4DD] rounded-md flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#585651] tabular-nums`}
+          >
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>
+                s(t<sub>p</sub>) = <strong className="text-[#1A1917]">{(probeSample?.s ?? 0).toFixed(2)} V</strong>
+              </span>
+              <span>
+                v<sub>rect</sub>(t<sub>p</sub>) = <strong className="text-[#C85A32]">{(probeSample?.vRect ?? 0).toFixed(2)} V</strong>
+              </span>
+              <span>
+                v<sub>out</sub>(t<sub>p</sub>) = <strong className="text-[#059669]">{(probeSample?.vOut ?? 0).toFixed(2)} V</strong>
+              </span>
+            </div>
+            <span className="text-[10px] text-[#75736E]">
+              {hoverFrac !== null ? 'Inspecting cursor probe' : 'Hover oscilloscope to scrub diode bias'}
+            </span>
+          </div>
+        }
+      >
+        {(vp) => (
           <svg
-            viewBox="0 0 820 250"
+            viewBox={vp.svgViewBox(SCHEMATIC_BASE_SIZE.width, SCHEMATIC_BASE_SIZE.height)}
             preserveAspectRatio="xMidYMid meet"
-            className={
-              isSideBySide
-                ? 'w-full h-full max-h-[195px] min-w-[460px] lg:min-w-0 block select-none'
-                : 'w-full h-auto max-h-[250px] min-w-[540px] block select-none'
-            }
+            className="w-full h-full block select-none"
             role="img"
             aria-label="Diode-RC Envelope Detector Circuit Schematic showing AM input, series diode D1, parallel RC smoothing network, DC-blocking capacitor, and recovered output"
           >
@@ -858,52 +976,27 @@ export const CamEnvelopeDemodTab: React.FC<CamEnvelopeDemodTabProps> = ({
               GND
             </text>
           </svg>
-        </div>
-
-        {/* Instantaneous Probe Readout Strip */}
-        <div
-          className={`${
-            isSideBySide ? 'mt-2 px-2.5 py-1.5' : 'mt-2.5 px-3 py-2'
-          } bg-[#FAF9F6] border border-[#E6E4DD] rounded-md flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#585651] tabular-nums shrink-0`}
-        >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span>
-              s(t<sub>p</sub>) = <strong className="text-[#1A1917]">{(probeSample?.s ?? 0).toFixed(2)} V</strong>
-            </span>
-            <span>
-              v<sub>rect</sub>(t<sub>p</sub>) = <strong className="text-[#C85A32]">{(probeSample?.vRect ?? 0).toFixed(2)} V</strong>
-            </span>
-            <span>
-              v<sub>out</sub>(t<sub>p</sub>) = <strong className="text-[#059669]">{(probeSample?.vOut ?? 0).toFixed(2)} V</strong>
-            </span>
-          </div>
-          <span className="text-[10px] text-[#75736E]">
-            {hoverFrac !== null ? 'Inspecting cursor probe' : 'Hover oscilloscope to scrub diode bias'}
-          </span>
-        </div>
-      </div>
+        )}
+      </InteractiveDiagramViewport>
 
       {/* Card 2: Live Multi-Stage Oscilloscope */}
-      <div
-        className={`bg-white rounded-lg border border-[#E6E4DD] shadow-xs flex flex-col ${
+      <InteractiveDiagramViewport
+        title="ENVELOPE RECOVERY & RC DISCHARGE WAVEFORMS"
+        icon={<Activity className="w-4 h-4 text-[#C85A32]" />}
+        plotPadding={SCOPE_PLOT_PADDING}
+        maxZoom={30}
+        interactiveCursor="crosshair"
+        onPlotHover={(pt) => setHoverFrac(pt && pt.isInsidePlot ? pt.u : null)}
+        cardClassName={
           isSideBySide
             ? 'p-3.5 lg:flex-[57_1_0%] lg:min-h-0 lg:overflow-hidden'
             : 'p-4 sm:p-5'
-        }`}
-      >
-        <div
-          className={`flex flex-wrap items-center justify-between border-b border-[#E6E4DD] gap-2 shrink-0 ${
-            isSideBySide ? 'pb-2 mb-2' : 'pb-3 mb-3'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <Activity className="w-4 h-4 text-[#C85A32]" />
-            <h2 className="text-xs font-bold tracking-tight text-[#1A1917] uppercase font-mono">
-              ENVELOPE RECOVERY &amp; RC DISCHARGE WAVEFORMS
-            </h2>
-          </div>
-
-          {/* Playback & Speed Controls */}
+        }
+        headerClassName={isSideBySide ? 'pb-2 mb-2' : 'pb-3 mb-3'}
+        viewportClassName={
+          isSideBySide ? 'h-60 lg:flex-1 lg:min-h-[140px]' : 'h-72 sm:h-80'
+        }
+        headerExtra={
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -942,80 +1035,88 @@ export const CamEnvelopeDemodTab: React.FC<CamEnvelopeDemodTabProps> = ({
               ))}
             </div>
           </div>
-        </div>
+        }
+        footer={
+          <>
+            {/* Contextual Warning Banner when distorted */}
+            {statusInfo.kind !== 'optimal' && (
+              <div
+                className={`${
+                  isSideBySide ? 'mt-2 p-2 text-[11px] leading-snug' : 'mt-3 p-2.5 text-xs'
+                } rounded-md border flex items-start gap-2 ${statusStyles.bg} ${statusStyles.border} ${statusStyles.text}`}
+              >
+                {statusStyles.icon}
+                <span>
+                  <strong>{statusInfo.badge}:</strong> {statusInfo.detail}
+                </span>
+              </div>
+            )}
 
-        {/* Oscilloscope Canvas */}
-        <div
-          className={`relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden ${
-            isSideBySide ? 'h-60 lg:flex-1 lg:min-h-[140px]' : 'h-72 sm:h-80'
-          }`}
-        >
-          <canvas
-            ref={scopeCanvasRef}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerLeave={() => setHoverFrac(null)}
-            className="w-full h-full block cursor-crosshair"
+            {/* Toggleable Trace Checkboxes */}
+            <div
+              className={`${
+                isSideBySide ? 'mt-2 pt-2' : 'mt-3 pt-3'
+              } border-t border-[#E6E4DD] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#585651]`}
+            >
+              <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showAmWave}
+                  onChange={(e) => setShowAmWave(e.target.checked)}
+                  className="accent-[#585651] rounded"
+                />
+                <span>Incoming AM Wave s(t)</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showRectified}
+                  onChange={(e) => setShowRectified(e.target.checked)}
+                  className="accent-[#C85A32] rounded"
+                />
+                <span>Half-Wave Rectified v<sub>rect</sub>(t)</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showRcOutput}
+                  onChange={(e) => setShowRcOutput(e.target.checked)}
+                  className="accent-[#059669] rounded"
+                />
+                <span>RC Smoothed Output v<sub>out</sub>(t)</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showBasebandRef}
+                  onChange={(e) => setShowBasebandRef(e.target.checked)}
+                  className="accent-[#2563EB] rounded"
+                />
+                <span>Original Baseband m(t)</span>
+              </label>
+            </div>
+          </>
+        }
+      >
+        {(vp) => (
+          <DemodOscilloscopeCanvas
+            vp={vp}
+            carrierAmp={carrierAmp}
+            modIndex={modIndex}
+            fmHz={fmHz}
+            fcHz={fcHz}
+            carrierFreq={carrierFreq}
+            rcUs={rcUs}
+            time={time}
+            showAmWave={showAmWave}
+            showRectified={showRectified}
+            showRcOutput={showRcOutput}
+            showBasebandRef={showBasebandRef}
+            probeFrac={probeFrac}
+            isDiodeForward={isDiodeForward}
           />
-        </div>
-
-        {/* Contextual Warning Banner when distorted */}
-        {statusInfo.kind !== 'optimal' && (
-          <div
-            className={`${
-              isSideBySide ? 'mt-2 p-2 text-[11px] leading-snug' : 'mt-3 p-2.5 text-xs'
-            } rounded-md border flex items-start gap-2 shrink-0 ${statusStyles.bg} ${statusStyles.border} ${statusStyles.text}`}
-          >
-            {statusStyles.icon}
-            <span>
-              <strong>{statusInfo.badge}:</strong> {statusInfo.detail}
-            </span>
-          </div>
         )}
-
-        {/* Toggleable Trace Checkboxes */}
-        <div
-          className={`${
-            isSideBySide ? 'mt-2 pt-2' : 'mt-3 pt-3'
-          } border-t border-[#E6E4DD] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#585651] shrink-0`}
-        >
-          <label className="flex items-center gap-1.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showAmWave}
-              onChange={(e) => setShowAmWave(e.target.checked)}
-              className="accent-[#585651] rounded"
-            />
-            <span>Incoming AM Wave s(t)</span>
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showRectified}
-              onChange={(e) => setShowRectified(e.target.checked)}
-              className="accent-[#C85A32] rounded"
-            />
-            <span>Half-Wave Rectified v<sub>rect</sub>(t)</span>
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showRcOutput}
-              onChange={(e) => setShowRcOutput(e.target.checked)}
-              className="accent-[#059669] rounded"
-            />
-            <span>RC Smoothed Output v<sub>out</sub>(t)</span>
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showBasebandRef}
-              onChange={(e) => setShowBasebandRef(e.target.checked)}
-              className="accent-[#2563EB] rounded"
-            />
-            <span>Original Baseband m(t)</span>
-          </label>
-        </div>
-      </div>
+      </InteractiveDiagramViewport>
     </div>
   );
 
