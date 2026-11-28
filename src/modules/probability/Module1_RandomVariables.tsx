@@ -12,6 +12,11 @@ import {
   PanelRight,
 } from 'lucide-react';
 import { binomialPmf, normalPdf } from './math';
+import {
+  InteractiveChartViewport,
+  computeAxisTicks,
+  formatDynamicTick,
+} from './InteractiveChartViewport';
 
 type ControlsPosition = 'bottom' | 'top' | 'left' | 'right';
 
@@ -207,49 +212,200 @@ export const Module1_RandomVariables: React.FC = () => {
           const isHorizontal = controlsPosition === 'left' || controlsPosition === 'right';
           const controlsFirst = controlsPosition === 'top' || controlsPosition === 'left';
 
+          const morphMaxY =
+            Math.max(
+              morphData.maxP,
+              normalPdf(morphData.mu, morphData.mu, morphData.sigma)
+            ) * 1.15;
+
           const graphElement = (
-            <div
-              className={`relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] p-4 overflow-hidden transition-all ${
-                isHorizontal ? 'flex-1 min-w-0 h-64 lg:h-auto lg:min-h-[340px]' : 'h-64'
-              }`}
-            >
-              <svg viewBox="0 0 600 200" preserveAspectRatio="none" className="w-full h-full select-none">
-                {/* Grid baseline */}
-                <line x1="20" y1="170" x2="580" y2="170" stroke="#8A8882" strokeWidth="1.5" />
-
-                {/* Binomial discrete bars */}
-                {morphData.bars.map((bar) => {
-                  const xPos = 30 + (bar.k / morphN) * 540;
-                  const barH = (bar.pmf / morphData.maxP) * 140;
-                  const barW = Math.max(2, 520 / (morphN * 1.5));
-                  return (
-                    <rect
-                      key={bar.k}
-                      x={xPos - barW / 2}
-                      y={170 - barH}
-                      width={barW}
-                      height={barH}
-                      fill="rgba(200, 90, 50, 0.35)"
-                      stroke="#C85A32"
-                      strokeWidth="0.75"
-                    />
+            <div className={isHorizontal ? 'flex-1 min-w-0 flex flex-col' : 'w-full'}>
+              <InteractiveChartViewport
+                title="Binomial PMF vs. Continuous Gaussian Limit"
+                subtitle="Scroll or pinch to zoom · Drag to pan when zoomed · Double-click to reset"
+                headerExtra={
+                  <span className="text-[11px] font-mono text-[#75736E] bg-[#FAF9F6] border border-[#E6E4DD] px-2 py-0.5 rounded">
+                    B({morphN}, {morphP.toFixed(2)}) → N({morphData.mu.toFixed(1)}, {morphData.sigma.toFixed(2)}²)
+                  </span>
+                }
+                baseXDomain={[-0.6, morphN + 0.6]}
+                baseYDomain={[0, Math.max(0.05, morphMaxY)]}
+                padding={{ top: 18, right: 20, bottom: 38, left: 54 }}
+                cardClassName={isHorizontal ? 'p-4 space-y-2.5 flex-1' : 'p-4 space-y-2.5'}
+                plotClassName={isHorizontal ? 'h-64 lg:flex-1 lg:min-h-[300px]' : 'h-64'}
+                minHeight={220}
+              >
+                {(ctx) => {
+                  const xTicks = computeAxisTicks(
+                    ctx.xDomain[0],
+                    ctx.xDomain[1],
+                    Math.max(4, Math.floor(ctx.plotW / 68)),
+                    true
+                  ).filter((v) => v >= 0 && v <= morphN);
+                  const yTicks = computeAxisTicks(
+                    ctx.yDomain[0],
+                    ctx.yDomain[1],
+                    Math.max(4, Math.floor(ctx.plotH / 44))
                   );
-                })}
+                  const xSpan = ctx.xDomain[1] - ctx.xDomain[0];
+                  const ySpan = ctx.yDomain[1] - ctx.yDomain[0];
+                  const unitPx = ctx.plotW / xSpan;
+                  const barW = Math.max(1.2, Math.min(36, unitPx * 0.72));
+                  const baseY = ctx.yToPx(0);
 
-                {/* Continuous Normal fit curve */}
-                <path
-                  d={morphData.normPts
-                    .map((pt, idx) => {
-                      const xPos = 30 + (pt.x / morphN) * 540;
-                      const yPos = 170 - (pt.pdf / morphData.maxP) * 140;
-                      return `${idx === 0 ? 'M' : 'L'} ${xPos.toFixed(1)} ${yPos.toFixed(1)}`;
-                    })
-                    .join(' ')}
-                  fill="none"
-                  stroke="#1A1917"
-                  strokeWidth="2.5"
-                />
-              </svg>
+                  // Dynamically sample smooth Gaussian across active zoomed X domain
+                  const curveSteps = Math.max(120, Math.min(320, Math.round(ctx.plotW / 3)));
+                  const curvePts: string[] = [];
+                  for (let i = 0; i <= curveSteps; i++) {
+                    const x = ctx.xDomain[0] + (i / curveSteps) * xSpan;
+                    const y = normalPdf(x, morphData.mu, morphData.sigma);
+                    curvePts.push(
+                      `${i === 0 ? 'M' : 'L'} ${ctx.xToPx(x).toFixed(1)} ${ctx.yToPx(y).toFixed(1)}`
+                    );
+                  }
+
+                  return (
+                    <>
+                      {/* Horizontal Grid & Y-Axis Ticks */}
+                      {yTicks.map((val, idx) => {
+                        const py = ctx.yToPx(val);
+                        if (py < ctx.pad.top - 1 || py > ctx.pad.top + ctx.plotH + 1) return null;
+                        return (
+                          <g key={`my-${idx}`}>
+                            <line
+                              x1={ctx.pad.left}
+                              y1={py}
+                              x2={ctx.pad.left + ctx.plotW}
+                              y2={py}
+                              stroke={Math.abs(val) < 1e-9 ? '#8A8882' : '#E6E4DD'}
+                              strokeWidth={Math.abs(val) < 1e-9 ? '1.5' : '1'}
+                              strokeDasharray={Math.abs(val) < 1e-9 ? undefined : '2 3'}
+                            />
+                            <line
+                              x1={ctx.pad.left - 4}
+                              y1={py}
+                              x2={ctx.pad.left}
+                              y2={py}
+                              stroke="#8A8882"
+                              strokeWidth="1"
+                            />
+                            <text
+                              x={ctx.pad.left - 7}
+                              y={py + 3}
+                              fill="#75736E"
+                              fontSize="9.5"
+                              fontFamily="monospace"
+                              textAnchor="end"
+                            >
+                              {formatDynamicTick(val, ySpan)}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Axes Spines */}
+                      <line
+                        x1={ctx.pad.left}
+                        y1={ctx.pad.top}
+                        x2={ctx.pad.left}
+                        y2={ctx.pad.top + ctx.plotH}
+                        stroke="#8A8882"
+                        strokeWidth="1.25"
+                      />
+                      <line
+                        x1={ctx.pad.left}
+                        y1={ctx.pad.top + ctx.plotH}
+                        x2={ctx.pad.left + ctx.plotW}
+                        y2={ctx.pad.top + ctx.plotH}
+                        stroke="#8A8882"
+                        strokeWidth="1.5"
+                      />
+
+                      {/* Clipped Data Layer */}
+                      <g clipPath={`url(#${ctx.clipId})`}>
+                        {morphData.bars.map((bar) => {
+                          if (bar.k < ctx.xDomain[0] - 1 || bar.k > ctx.xDomain[1] + 1) return null;
+                          const xPos = ctx.xToPx(bar.k);
+                          const yTop = ctx.yToPx(bar.pmf);
+                          const barH = Math.max(0, baseY - yTop);
+                          return (
+                            <rect
+                              key={bar.k}
+                              x={xPos - barW / 2}
+                              y={yTop}
+                              width={barW}
+                              height={barH}
+                              fill="rgba(200, 90, 50, 0.35)"
+                              stroke="#C85A32"
+                              strokeWidth={barW < 3 ? 0 : 0.75}
+                            />
+                          );
+                        })}
+
+                        <path
+                          d={curvePts.join(' ')}
+                          fill="none"
+                          stroke="#1A1917"
+                          strokeWidth="2.25"
+                        />
+                      </g>
+
+                      {/* X-Axis Ticks */}
+                      {xTicks.map((val) => {
+                        const px = ctx.xToPx(val);
+                        if (px < ctx.pad.left - 1 || px > ctx.pad.left + ctx.plotW + 1) return null;
+                        return (
+                          <g key={`mx-${val}`}>
+                            <line
+                              x1={px}
+                              y1={ctx.pad.top + ctx.plotH}
+                              x2={px}
+                              y2={ctx.pad.top + ctx.plotH + 5}
+                              stroke="#8A8882"
+                              strokeWidth="1"
+                            />
+                            <text
+                              x={px}
+                              y={ctx.pad.top + ctx.plotH + 16}
+                              fill="#75736E"
+                              fontSize="9.5"
+                              fontFamily="monospace"
+                              textAnchor="middle"
+                            >
+                              {val}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Axis Titles */}
+                      <text
+                        x={13}
+                        y={ctx.pad.top + ctx.plotH / 2}
+                        fill="#585651"
+                        fontSize="10"
+                        fontFamily="monospace"
+                        fontWeight="600"
+                        textAnchor="middle"
+                        transform={`rotate(-90 13 ${ctx.pad.top + ctx.plotH / 2})`}
+                      >
+                        P(X = k) / f(x)
+                      </text>
+                      <text
+                        x={ctx.pad.left + ctx.plotW / 2}
+                        y={ctx.height - 6}
+                        fill="#585651"
+                        fontSize="10"
+                        fontFamily="monospace"
+                        fontWeight="600"
+                        textAnchor="middle"
+                      >
+                        k (Successes)
+                      </text>
+                    </>
+                  );
+                }}
+              </InteractiveChartViewport>
             </div>
           );
 
@@ -482,53 +638,228 @@ export const Module1_RandomVariables: React.FC = () => {
           </div>
         </div>
 
-        {/* Live Histogram SVG */}
-        <div className="relative w-full h-56 bg-[#FAF9F6] rounded-md border border-[#E6E4DD] p-4">
-          <svg viewBox="0 0 600 160" preserveAspectRatio="none" className="w-full h-full select-none">
-            {/* Grid line at fair theoretical */}
-            <line x1="30" y1="50" x2="570" y2="50" stroke="#C85A32" strokeWidth="1.5" strokeDasharray="4 4" />
-            <text x="575" y="53" fill="#C85A32" fontSize="9" fontFamily="monospace" textAnchor="start">
-              Fair P ≈ {(diceStats.fairP * 100).toFixed(1)}%
-            </text>
+        {/* Live Histogram SVG inside InteractiveChartViewport */}
+        <InteractiveChartViewport
+          title={`Empirical Face Frequency (D${diceFaces})`}
+          subtitle="Scroll or pinch to zoom · Drag to pan when zoomed · Double-click to reset"
+          headerExtra={
+            <span className="text-[11px] font-mono font-semibold text-[#C85A32] bg-[#FBF4F0] border border-[#C85A32]/20 px-2 py-0.5 rounded">
+              Fair P = {(diceStats.fairP * 100).toFixed(1)}%
+            </span>
+          }
+          baseXDomain={[0.35, diceFaces + 0.65]}
+          baseYDomain={[
+            0,
+            Math.max(
+              0.35,
+              Math.max(...diceStats.theoreticalProb, ...diceStats.freqs) * 1.25
+            ),
+          ]}
+          padding={{ top: 20, right: 20, bottom: 38, left: 54 }}
+          resetKey={`dice-${diceFaces}`}
+          cardClassName="p-4 space-y-2.5"
+          plotClassName="h-56"
+          minHeight={200}
+        >
+          {(ctx) => {
+            const xSpan = ctx.xDomain[1] - ctx.xDomain[0];
+            const ySpan = ctx.yDomain[1] - ctx.yDomain[0];
+            const yTicks = computeAxisTicks(
+              ctx.yDomain[0],
+              ctx.yDomain[1],
+              Math.max(4, Math.floor(ctx.plotH / 42))
+            );
+            const xTicks = computeAxisTicks(
+              ctx.xDomain[0],
+              ctx.xDomain[1],
+              Math.max(4, Math.floor(ctx.plotW / 44)),
+              true
+            ).filter((v) => v >= 1 && v <= diceFaces);
 
-            {/* Baseline */}
-            <line x1="30" y1="130" x2="570" y2="130" stroke="#8A8882" strokeWidth="1.5" />
+            const unitPx = ctx.plotW / xSpan;
+            const barW = Math.max(6, Math.min(54, unitPx * 0.68));
+            const baseY = ctx.yToPx(0);
+            const fairY = ctx.yToPx(diceStats.fairP);
 
-            {/* K Face bars */}
-            {Array.from({ length: diceFaces }, (_, idx) => {
-              const face = idx + 1;
-              const freq = diceStats.freqs[idx];
-              const maxScale = Math.max(0.35, Math.max(...diceStats.theoreticalProb) * 1.2);
-              const barH = Math.min(100, (freq / maxScale) * 100);
-              const spacing = 520 / diceFaces;
-              const px = 40 + spacing * (idx + 0.5);
-              const bW = Math.max(8, Math.min(48, spacing * 0.7));
+            return (
+              <>
+                {/* Horizontal Grid & Y-Axis Ticks (%) */}
+                {yTicks.map((val, idx) => {
+                  const py = ctx.yToPx(val);
+                  if (py < ctx.pad.top - 1 || py > ctx.pad.top + ctx.plotH + 1) return null;
+                  return (
+                    <g key={`dy-${idx}`}>
+                      <line
+                        x1={ctx.pad.left}
+                        y1={py}
+                        x2={ctx.pad.left + ctx.plotW}
+                        y2={py}
+                        stroke={Math.abs(val) < 1e-9 ? '#8A8882' : '#E6E4DD'}
+                        strokeWidth={Math.abs(val) < 1e-9 ? '1.5' : '1'}
+                        strokeDasharray={Math.abs(val) < 1e-9 ? undefined : '2 3'}
+                      />
+                      <line
+                        x1={ctx.pad.left - 4}
+                        y1={py}
+                        x2={ctx.pad.left}
+                        y2={py}
+                        stroke="#8A8882"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={ctx.pad.left - 7}
+                        y={py + 3}
+                        fill="#75736E"
+                        fontSize="9.5"
+                        fontFamily="monospace"
+                        textAnchor="end"
+                      >
+                        {ySpan < 0.05 ? `${(val * 100).toFixed(1)}%` : `${Math.round(val * 100)}%`}
+                      </text>
+                    </g>
+                  );
+                })}
 
-              return (
-                <g key={face}>
-                  <rect
-                    x={px - bW / 2}
-                    y={130 - barH}
-                    width={bW}
-                    height={barH}
-                    fill="rgba(200, 90, 50, 0.45)"
+                {/* Axes Spines */}
+                <line
+                  x1={ctx.pad.left}
+                  y1={ctx.pad.top}
+                  x2={ctx.pad.left}
+                  y2={ctx.pad.top + ctx.plotH}
+                  stroke="#8A8882"
+                  strokeWidth="1.25"
+                />
+                <line
+                  x1={ctx.pad.left}
+                  y1={ctx.pad.top + ctx.plotH}
+                  x2={ctx.pad.left + ctx.plotW}
+                  y2={ctx.pad.top + ctx.plotH}
+                  stroke="#8A8882"
+                  strokeWidth="1.5"
+                />
+
+                {/* Clipped Bars & Fair Line */}
+                <g clipPath={`url(#${ctx.clipId})`}>
+                  {/* Fair uniform reference line */}
+                  <line
+                    x1={ctx.pad.left}
+                    y1={fairY}
+                    x2={ctx.pad.left + ctx.plotW}
+                    y2={fairY}
                     stroke="#C85A32"
+                    strokeOpacity="0.65"
                     strokeWidth="1.5"
-                    rx="2"
+                    strokeDasharray="4 4"
                   />
-                  <text x={px} y={146} textAnchor="middle" fill="#1A1917" fontSize={diceFaces > 12 ? '9' : '11'} fontFamily="monospace" fontWeight="bold">
-                    {face}
-                  </text>
-                  {diceStats.total > 0 && (
-                    <text x={px} y={122 - barH} textAnchor="middle" fill="#C85A32" fontSize="9" fontFamily="monospace" fontWeight="semibold">
-                      {(freq * 100).toFixed(1)}%
-                    </text>
-                  )}
+
+                  {/* K Face bars + per-face theoretical target tick */}
+                  {Array.from({ length: diceFaces }, (_, idx) => {
+                    const face = idx + 1;
+                    if (face < ctx.xDomain[0] - 1 || face > ctx.xDomain[1] + 1) return null;
+                    const freq = diceStats.freqs[idx];
+                    const targetP = diceStats.theoreticalProb[idx];
+                    const px = ctx.xToPx(face);
+                    const yTop = ctx.yToPx(freq);
+                    const targetY = ctx.yToPx(targetP);
+                    const barH = Math.max(0, baseY - yTop);
+
+                    return (
+                      <g key={face}>
+                        <rect
+                          x={px - barW / 2}
+                          y={yTop}
+                          width={barW}
+                          height={barH}
+                          fill="rgba(200, 90, 50, 0.42)"
+                          stroke="#C85A32"
+                          strokeWidth="1.25"
+                          rx="2"
+                        />
+                        {diceBiasWeight > 0 && (
+                          <line
+                            x1={px - barW / 2 - 2}
+                            y1={targetY}
+                            x2={px + barW / 2 + 2}
+                            y2={targetY}
+                            stroke="#1A1917"
+                            strokeWidth="2"
+                          />
+                        )}
+                        {diceStats.total > 0 && barW >= 18 && (
+                          <text
+                            x={px}
+                            y={Math.max(ctx.pad.top + 11, yTop - 5)}
+                            textAnchor="middle"
+                            fill="#B54E28"
+                            fontSize="9"
+                            fontFamily="monospace"
+                            fontWeight="600"
+                          >
+                            {(freq * 100).toFixed(1)}%
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
                 </g>
-              );
-            })}
-          </svg>
-        </div>
+
+                {/* X-Axis Face Ticks */}
+                {xTicks.map((face) => {
+                  const px = ctx.xToPx(face);
+                  if (px < ctx.pad.left - 1 || px > ctx.pad.left + ctx.plotW + 1) return null;
+                  return (
+                    <g key={`dx-${face}`}>
+                      <line
+                        x1={px}
+                        y1={ctx.pad.top + ctx.plotH}
+                        x2={px}
+                        y2={ctx.pad.top + ctx.plotH + 5}
+                        stroke="#8A8882"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={px}
+                        y={ctx.pad.top + ctx.plotH + 16}
+                        textAnchor="middle"
+                        fill="#1A1917"
+                        fontSize="10"
+                        fontFamily="monospace"
+                        fontWeight="bold"
+                      >
+                        {face}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Axis Titles */}
+                <text
+                  x={13}
+                  y={ctx.pad.top + ctx.plotH / 2}
+                  fill="#585651"
+                  fontSize="10"
+                  fontFamily="monospace"
+                  fontWeight="600"
+                  textAnchor="middle"
+                  transform={`rotate(-90 13 ${ctx.pad.top + ctx.plotH / 2})`}
+                >
+                  Rel. Frequency
+                </text>
+                <text
+                  x={ctx.pad.left + ctx.plotW / 2}
+                  y={ctx.height - 6}
+                  fill="#585651"
+                  fontSize="10"
+                  fontFamily="monospace"
+                  fontWeight="600"
+                  textAnchor="middle"
+                >
+                  Die Face Outcome
+                </text>
+              </>
+            );
+          }}
+        </InteractiveChartViewport>
 
         {/* Dice Lab Controls Panel - matching Image 1 */}
         <div className="p-4 sm:p-5 rounded-lg bg-[#FAF9F6] border border-[#E6E4DD] space-y-4">

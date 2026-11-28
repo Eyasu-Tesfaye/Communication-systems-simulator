@@ -23,6 +23,11 @@ import {
   uniformDiscCdf,
   sampleDistributionSingle,
 } from './math';
+import {
+  InteractiveChartViewport,
+  computeAxisTicks,
+  formatDynamicTick,
+} from './InteractiveChartViewport';
 
 type ControllerPos = 'below' | 'top' | 'right' | 'left';
 type GraphDisplayMode = 'dual' | 'pdf' | 'cdf';
@@ -279,70 +284,43 @@ export const Module3_Playground: React.FC = () => {
     return { counts, binW, total: samples.length };
   }, [samples, domain]);
 
-  // SVG Chart Dimensions
-  const svgW = 500;
-  const svgH = 200;
-  const pad = { top: 16, right: 24, bottom: 28, left: 40 };
-  const plotW = svgW - pad.left - pad.right;
-  const plotH = svgH - pad.top - pad.bottom;
-
-  // Max PDF density
+  // Max PDF/PMF density for base Y domain
   const peakDensity = useMemo(() => {
     let top = 0;
-    const steps = 100;
-    for (let i = 0; i <= steps; i++) {
-      const x = domain.min + (i / steps) * (domain.max - domain.min);
-      const y = evalPdf(x);
-      if (y > top) top = y;
+    if (isDiscrete) {
+      const kStart = Math.floor(domain.min);
+      const kEnd = Math.ceil(domain.max);
+      for (let k = kStart; k <= kEnd; k++) {
+        const y = evalPdf(k);
+        if (y > top) top = y;
+      }
+    } else {
+      const steps = 140;
+      for (let i = 0; i <= steps; i++) {
+        const x = domain.min + (i / steps) * (domain.max - domain.min);
+        const y = evalPdf(x);
+        if (y > top) top = y;
+      }
+      if (activeDist === 'normal') {
+        top = Math.max(top, normalPdf(params.mu, params.mu, params.sigma));
+      } else if (activeDist === 'exponential') {
+        top = Math.max(top, params.lambda_exp);
+      } else if (activeDist === 'uniform' && params.b_uni > params.a_uni) {
+        top = Math.max(top, 1 / (params.b_uni - params.a_uni));
+      }
     }
     return Math.max(0.1, top * 1.15);
-  }, [domain, activeDist, params, uniformKind]);
+  }, [domain, activeDist, params, uniformKind, isDiscrete]);
 
-  const xToPx = (x: number) => pad.left + ((x - domain.min) / (domain.max - domain.min)) * plotW;
-  const yToPxDensity = (y: number) => pad.top + plotH - (y / peakDensity) * plotH;
-  const yToPxCdf = (y: number) => pad.top + plotH - y * plotH;
+  const chartPadding = useMemo(() => ({ top: 20, right: 20, bottom: 32, left: 48 }), []);
+  const baseXDomain = useMemo<[number, number]>(() => [domain.min, domain.max], [domain.min, domain.max]);
+  const basePdfYDomain = useMemo<[number, number]>(() => [0, peakDensity], [peakDensity]);
+  const baseCdfYDomain = useMemo<[number, number]>(() => [0, 1], []);
 
-  // Continuous SVG path
-  const continuousPdfPath = useMemo(() => {
-    if (isDiscrete) return null;
-    const steps = 150;
-    const pts: string[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const x = domain.min + (i / steps) * (domain.max - domain.min);
-      const y = evalPdf(x);
-      pts.push(`${i === 0 ? 'M' : 'L'} ${xToPx(x).toFixed(1)} ${yToPxDensity(y).toFixed(1)}`);
-    }
-    return pts.join(' ');
-  }, [isDiscrete, domain, activeDist, params, uniformKind, peakDensity]);
-
-  // Continuous CDF path
-  const continuousCdfPath = useMemo(() => {
-    if (isDiscrete) return null;
-    const steps = 150;
-    const pts: string[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const x = domain.min + (i / steps) * (domain.max - domain.min);
-      const y = evalCdf(x);
-      pts.push(`${i === 0 ? 'M' : 'L'} ${xToPx(x).toFixed(1)} ${yToPxCdf(y).toFixed(1)}`);
-    }
-    return pts.join(' ');
-  }, [isDiscrete, domain, activeDist, params, uniformKind]);
-
-  // Continuous Shaded Integral up to cutoffX
-  const shadedPdfPath = useMemo(() => {
-    if (isDiscrete) return null;
-    const clampedX = Math.min(domain.max, Math.max(domain.min, cutoffX));
-    const steps = 100;
-    const pts: string[] = [];
-    pts.push(`M ${xToPx(domain.min).toFixed(1)} ${pad.top + plotH}`);
-    for (let i = 0; i <= steps; i++) {
-      const x = domain.min + (i / steps) * (clampedX - domain.min);
-      const y = evalPdf(x);
-      pts.push(`L ${xToPx(x).toFixed(1)} ${yToPxDensity(y).toFixed(1)}`);
-    }
-    pts.push(`L ${xToPx(clampedX).toFixed(1)} ${pad.top + plotH} Z`);
-    return pts.join(' ');
-  }, [isDiscrete, domain, cutoffX, activeDist, params, uniformKind, peakDensity]);
+  const snapCutoffFromPlot = (dataX: number) => {
+    const clamped = Math.max(domain.min, Math.min(domain.max, dataX));
+    setCutoffX(isDiscrete ? Math.round(clamped) : parseFloat(clamped.toFixed(2)));
+  };
 
   const renderParameterBars = () => (
     /* EXACT IMAGE 1 PARAMETER CONTROLLING BAR */
@@ -883,214 +861,505 @@ export const Module3_Playground: React.FC = () => {
     >
       {/* Graph 1: Density / PMF */}
       {(displayMode === 'dual' || displayMode === 'pdf') && (
-        <div
-          className={`bg-white rounded-lg border border-[#E6E4DD] p-5 shadow-xs space-y-3 ${
-            isSideBySide ? 'lg:h-full lg:flex lg:flex-col lg:overflow-hidden' : ''
-          }`}
-        >
-          <div className="flex items-center justify-between pb-2 border-b border-[#E6E4DD] shrink-0">
-            <h3 className="text-sm font-bold text-[#1A1917]">
-              {isDiscrete ? 'Probability Mass Function (PMF)' : 'Probability Density Function (PDF)'}
-            </h3>
+        <InteractiveChartViewport
+          title={isDiscrete ? 'Probability Mass Function (PMF)' : 'Probability Density Function (PDF)'}
+          subtitle="Click to snap cutoff x · Scroll or pinch to zoom · Drag to pan"
+          headerExtra={
             <span className="text-xs font-mono text-[#75736E]">
               μ = {theoreticalMoments.mean.toFixed(2)} · σ = {theoreticalMoments.stdDev.toFixed(2)}
             </span>
-          </div>
+          }
+          baseXDomain={baseXDomain}
+          baseYDomain={basePdfYDomain}
+          padding={chartPadding}
+          resetKey={`${activeDist}-${uniformKind}`}
+          cardClassName={
+            isSideBySide ? 'p-5 space-y-3 lg:h-full lg:overflow-hidden' : 'p-5 space-y-3'
+          }
+          plotClassName={isSideBySide ? 'h-56 lg:flex-1 lg:min-h-0' : 'h-56'}
+          minHeight={190}
+          onPlotClick={(dataX) => snapCutoffFromPlot(dataX)}
+          onPlotScrub={(dataX, _dataY, phase) => {
+            if (phase === 'start' || phase === 'move') snapCutoffFromPlot(dataX);
+          }}
+        >
+          {(ctx) => {
+            const { pad, plotW, plotH, xDomain, yDomain, xToPx, yToPx, clipId } = ctx;
+            const xSpan = Math.max(1e-9, xDomain[1] - xDomain[0]);
+            const ySpan = Math.max(1e-9, yDomain[1] - yDomain[0]);
+            const yTicks = computeAxisTicks(
+              yDomain[0],
+              yDomain[1],
+              Math.max(4, Math.min(6, Math.floor(plotH / 38)))
+            );
+            const xTicks = computeAxisTicks(
+              xDomain[0],
+              xDomain[1],
+              Math.max(5, Math.min(10, Math.floor(plotW / 58))),
+              isDiscrete
+            );
+            const baselineY = yToPx(0);
 
-          <div
-            className={`relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden select-none ${
-              isSideBySide ? 'h-56 lg:flex-1 lg:min-h-0' : 'h-56'
-            }`}
-          >
-            <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-full">
-              {/* Baseline */}
-              <line x1={pad.left} y1={pad.top + plotH} x2={pad.left + plotW} y2={pad.top + plotH} stroke="#8A8882" strokeWidth="1.5" />
+            // Dynamically resampled continuous curve & shaded integral up to cutoffX
+            let pdfCurvePath = '';
+            let shadedPath = '';
+            let empBandPath = '';
+            if (!isDiscrete) {
+              const steps = 180;
+              const pts: string[] = [];
+              for (let i = 0; i <= steps; i++) {
+                const xv = xDomain[0] + (i / steps) * xSpan;
+                pts.push(`${i === 0 ? 'M' : 'L'} ${xToPx(xv).toFixed(1)} ${yToPx(evalPdf(xv)).toFixed(1)}`);
+              }
+              pdfCurvePath = pts.join(' ');
 
-              {/* Empirical Histogram Bars if present */}
-              {empiricalBins &&
-                empiricalBins.counts.map((count, idx) => {
-                  if (count === 0) return null;
-                  const freq = count / (empiricalBins.total * empiricalBins.binW);
-                  const bStart = domain.min + idx * empiricalBins.binW;
-                  const px = xToPx(bStart);
-                  const py = yToPxDensity(freq);
-                  const bW = (empiricalBins.binW / (domain.max - domain.min)) * plotW;
-                  const bH = pad.top + plotH - py;
+              const sEnd = Math.min(xDomain[1], Math.min(domain.max, cutoffX));
+              const sStart = Math.max(xDomain[0], domain.min);
+              if (sEnd > sStart + 1e-9) {
+                const sSteps = 120;
+                const sPts: string[] = [`M ${xToPx(sStart).toFixed(1)} ${baselineY.toFixed(1)}`];
+                for (let i = 0; i <= sSteps; i++) {
+                  const xv = sStart + (i / sSteps) * (sEnd - sStart);
+                  sPts.push(`L ${xToPx(xv).toFixed(1)} ${yToPx(evalPdf(xv)).toFixed(1)}`);
+                }
+                sPts.push(`L ${xToPx(sEnd).toFixed(1)} ${baselineY.toFixed(1)} Z`);
+                shadedPath = sPts.join(' ');
+              }
+
+              // Optional Normal Empirical Rule highlight band (±1σ / ±2σ / ±3σ)
+              if (activeDist === 'normal' && empBand !== 'none') {
+                const mult = empBand === '68' ? 1 : empBand === '95' ? 2 : 3;
+                const bStart = Math.max(xDomain[0], params.mu - mult * params.sigma);
+                const bEnd = Math.min(xDomain[1], params.mu + mult * params.sigma);
+                if (bEnd > bStart + 1e-9) {
+                  const bSteps = 100;
+                  const bPts: string[] = [`M ${xToPx(bStart).toFixed(1)} ${baselineY.toFixed(1)}`];
+                  for (let i = 0; i <= bSteps; i++) {
+                    const xv = bStart + (i / bSteps) * (bEnd - bStart);
+                    bPts.push(`L ${xToPx(xv).toFixed(1)} ${yToPx(evalPdf(xv)).toFixed(1)}`);
+                  }
+                  bPts.push(`L ${xToPx(bEnd).toFixed(1)} ${baselineY.toFixed(1)} Z`);
+                  empBandPath = bPts.join(' ');
+                }
+              }
+            }
+
+            const kMin = Math.floor(Math.max(domain.min, xDomain[0] - 1));
+            const kMax = Math.ceil(Math.min(domain.max, xDomain[1] + 1));
+            const cutoffPx = xToPx(cutoffX);
+            const meanPx = xToPx(theoreticalMoments.mean);
+
+            return (
+              <>
+                {/* Horizontal Y Grid & Ticks */}
+                {yTicks.map((val, idx) => {
+                  const py = yToPx(val);
+                  if (py < pad.top - 1 || py > pad.top + plotH + 1) return null;
+                  const isZero = Math.abs(val) < 1e-10;
                   return (
-                    <rect
-                      key={idx}
-                      x={px}
-                      y={py}
-                      width={Math.max(1, bW - 1)}
-                      height={bH}
-                      fill="rgba(37, 99, 235, 0.22)"
-                      stroke="#2563EB"
-                      strokeWidth="0.75"
-                    />
+                    <g key={`pdf-y-${idx}`}>
+                      <line
+                        x1={pad.left}
+                        y1={py}
+                        x2={pad.left + plotW}
+                        y2={py}
+                        stroke={isZero ? '#8A8882' : '#E6E4DD'}
+                        strokeWidth={isZero ? '1.5' : '1'}
+                        strokeDasharray={isZero ? undefined : '2 3'}
+                      />
+                      <text
+                        x={pad.left - 6}
+                        y={py + 3}
+                        fill="#75736E"
+                        fontSize="9"
+                        fontFamily="monospace"
+                        textAnchor="end"
+                      >
+                        {formatDynamicTick(val, ySpan)}
+                      </text>
+                    </g>
                   );
                 })}
 
-              {/* Shaded Integral up to cutoffX */}
-              {shadedPdfPath && (
-                <path d={shadedPdfPath} fill="rgba(200, 90, 50, 0.22)" />
-              )}
+                {/* Axes Spines */}
+                <line
+                  x1={pad.left}
+                  y1={pad.top}
+                  x2={pad.left}
+                  y2={pad.top + plotH}
+                  stroke="#8A8882"
+                  strokeWidth="1.2"
+                />
+                <line
+                  x1={pad.left}
+                  y1={pad.top + plotH}
+                  x2={pad.left + plotW}
+                  y2={pad.top + plotH}
+                  stroke="#8A8882"
+                  strokeWidth="1.5"
+                />
 
-              {/* Continuous Curve */}
-              {continuousPdfPath && (
-                <path d={continuousPdfPath} fill="none" stroke="#C85A32" strokeWidth="2.5" />
-              )}
+                {/* Clipped Data Layer */}
+                <g clipPath={`url(#${clipId})`}>
+                  {/* Empirical Histogram Bars if present */}
+                  {empiricalBins &&
+                    empiricalBins.counts.map((count, idx) => {
+                      if (count === 0) return null;
+                      const bStart = domain.min + idx * empiricalBins.binW;
+                      const bEnd = bStart + empiricalBins.binW;
+                      if (bEnd < xDomain[0] || bStart > xDomain[1]) return null;
+                      const freq = count / (empiricalBins.total * empiricalBins.binW);
+                      const px1 = xToPx(bStart);
+                      const px2 = xToPx(bEnd);
+                      const py = yToPx(freq);
+                      const bH = Math.max(0, baselineY - py);
+                      return (
+                        <rect
+                          key={idx}
+                          x={px1}
+                          y={py}
+                          width={Math.max(1, px2 - px1 - 1)}
+                          height={bH}
+                          fill="rgba(37, 99, 235, 0.22)"
+                          stroke="#2563EB"
+                          strokeWidth="0.75"
+                        />
+                      );
+                    })}
 
-              {/* Discrete Stems */}
-              {isDiscrete &&
-                Array.from({ length: Math.ceil(domain.max - domain.min + 1) }, (_, i) => {
-                  const k = Math.floor(domain.min) + i;
-                  const p = evalPdf(k);
-                  if (p <= 0) return null;
-                  const px = xToPx(k);
-                  const py = yToPxDensity(p);
-                  const isHighlighted = k <= cutoffX;
+                  {/* Normal Empirical Rule Band */}
+                  {empBandPath && (
+                    <path d={empBandPath} fill="rgba(45, 106, 79, 0.16)" />
+                  )}
+
+                  {/* Shaded Integral up to cutoffX */}
+                  {shadedPath && (
+                    <path d={shadedPath} fill="rgba(200, 90, 50, 0.22)" />
+                  )}
+
+                  {/* Continuous Curve */}
+                  {pdfCurvePath && (
+                    <path d={pdfCurvePath} fill="none" stroke="#C85A32" strokeWidth="2.5" />
+                  )}
+
+                  {/* Discrete Stems */}
+                  {isDiscrete &&
+                    kMax >= kMin &&
+                    Array.from({ length: Math.min(400, kMax - kMin + 1) }, (_, i) => {
+                      const k = kMin + i;
+                      const p = evalPdf(k);
+                      if (p <= 0) return null;
+                      const px = xToPx(k);
+                      const py = yToPx(p);
+                      const isHighlighted = k <= cutoffX;
+                      return (
+                        <g key={k}>
+                          <line
+                            x1={px}
+                            y1={baselineY}
+                            x2={px}
+                            y2={py}
+                            stroke={isHighlighted ? '#C85A32' : '#8A8882'}
+                            strokeWidth={isHighlighted ? '2.5' : '1.5'}
+                          />
+                          <circle
+                            cx={px}
+                            cy={py}
+                            r={isHighlighted ? '4.5' : '3'}
+                            fill={isHighlighted ? '#C85A32' : '#8A8882'}
+                          />
+                        </g>
+                      );
+                    })}
+
+                  {/* Mean Line */}
+                  {meanPx >= pad.left - 1 && meanPx <= pad.left + plotW + 1 && (
+                    <line
+                      x1={meanPx}
+                      y1={pad.top}
+                      x2={meanPx}
+                      y2={pad.top + plotH}
+                      stroke="#C85A32"
+                      strokeWidth="1.5"
+                      strokeDasharray="4 4"
+                    />
+                  )}
+
+                  {/* Cutoff Indicator Line */}
+                  {cutoffPx >= pad.left - 1 && cutoffPx <= pad.left + plotW + 1 && (
+                    <>
+                      <line
+                        x1={cutoffPx}
+                        y1={pad.top}
+                        x2={cutoffPx}
+                        y2={pad.top + plotH}
+                        stroke="#1A1917"
+                        strokeWidth="1.5"
+                        strokeDasharray="3 3"
+                      />
+                      <circle cx={cutoffPx} cy={Math.min(pad.top + plotH, Math.max(pad.top, baselineY))} r="3.5" fill="#1A1917" />
+                    </>
+                  )}
+                </g>
+
+                {/* Cutoff Label (kept readable above plot) */}
+                {cutoffPx >= pad.left - 1 && cutoffPx <= pad.left + plotW + 1 && (
+                  <text
+                    x={Math.max(pad.left + 20, Math.min(pad.left + plotW - 20, cutoffPx))}
+                    y={pad.top - 5}
+                    fill="#1A1917"
+                    fontSize="9.5"
+                    fontFamily="monospace"
+                    fontWeight="bold"
+                    textAnchor="middle"
+                  >
+                    x={cutoffX.toFixed(isDiscrete ? 0 : 1)}
+                  </text>
+                )}
+
+                {/* X-Axis Ticks & Labels */}
+                {xTicks.map((val, idx) => {
+                  const px = xToPx(val);
+                  if (px < pad.left - 1 || px > pad.left + plotW + 1) return null;
                   return (
-                    <g key={k}>
+                    <g key={`pdf-x-${idx}`}>
                       <line
                         x1={px}
                         y1={pad.top + plotH}
                         x2={px}
-                        y2={py}
-                        stroke={isHighlighted ? '#C85A32' : '#8A8882'}
-                        strokeWidth={isHighlighted ? '2.5' : '1.5'}
+                        y2={pad.top + plotH + 4}
+                        stroke="#8A8882"
+                        strokeWidth="1"
                       />
-                      <circle
-                        cx={px}
-                        cy={py}
-                        r={isHighlighted ? '4.5' : '3'}
-                        fill={isHighlighted ? '#C85A32' : '#8A8882'}
-                      />
+                      <text
+                        x={px}
+                        y={pad.top + plotH + 15}
+                        fill="#75736E"
+                        fontSize="9"
+                        fontFamily="monospace"
+                        textAnchor="middle"
+                      >
+                        {formatDynamicTick(val, xSpan, isDiscrete)}
+                      </text>
                     </g>
                   );
                 })}
-
-              {/* Cutoff Indicator Line */}
-              <line
-                x1={xToPx(cutoffX)}
-                y1={pad.top}
-                x2={xToPx(cutoffX)}
-                y2={pad.top + plotH}
-                stroke="#1A1917"
-                strokeWidth="1.5"
-                strokeDasharray="3 3"
-              />
-              <circle cx={xToPx(cutoffX)} cy={pad.top + plotH} r="3.5" fill="#1A1917" />
-              <text
-                x={xToPx(cutoffX)}
-                y={pad.top + 12}
-                fill="#1A1917"
-                fontSize="10"
-                fontFamily="monospace"
-                fontWeight="bold"
-                textAnchor="middle"
-              >
-                x={cutoffX.toFixed(isDiscrete ? 0 : 1)}
-              </text>
-
-              {/* Mean Line */}
-              <line
-                x1={xToPx(theoreticalMoments.mean)}
-                y1={pad.top}
-                x2={xToPx(theoreticalMoments.mean)}
-                y2={pad.top + plotH}
-                stroke="#C85A32"
-                strokeWidth="1.5"
-                strokeDasharray="4 4"
-              />
-            </svg>
-          </div>
-        </div>
+              </>
+            );
+          }}
+        </InteractiveChartViewport>
       )}
 
       {/* Graph 2: Cumulative Distribution Function (CDF) */}
       {(displayMode === 'dual' || displayMode === 'cdf') && (
-        <div
-          className={`bg-white rounded-lg border border-[#E6E4DD] p-5 shadow-xs space-y-3 ${
-            isSideBySide ? 'lg:h-full lg:flex lg:flex-col lg:overflow-hidden' : ''
-          }`}
+        <InteractiveChartViewport
+          title="Cumulative Distribution Function (CDF)"
+          subtitle="Click to snap cutoff x · Scroll or pinch to zoom · Drag to pan"
+          headerExtra={<span className="text-xs font-mono text-[#75736E]">F(x) = P(X ≤ x)</span>}
+          baseXDomain={baseXDomain}
+          baseYDomain={baseCdfYDomain}
+          padding={chartPadding}
+          resetKey={`${activeDist}-${uniformKind}`}
+          cardClassName={
+            isSideBySide ? 'p-5 space-y-3 lg:h-full lg:overflow-hidden' : 'p-5 space-y-3'
+          }
+          plotClassName={isSideBySide ? 'h-56 lg:flex-1 lg:min-h-0' : 'h-56'}
+          minHeight={190}
+          onPlotClick={(dataX) => snapCutoffFromPlot(dataX)}
+          onPlotScrub={(dataX, _dataY, phase) => {
+            if (phase === 'start' || phase === 'move') snapCutoffFromPlot(dataX);
+          }}
         >
-          <div className="flex items-center justify-between pb-2 border-b border-[#E6E4DD] shrink-0">
-            <h3 className="text-sm font-bold text-[#1A1917]">Cumulative Distribution Function (CDF)</h3>
-            <span className="text-xs font-mono text-[#75736E]">F(x) = P(X ≤ x)</span>
-          </div>
+          {(ctx) => {
+            const { pad, plotW, plotH, xDomain, yDomain, xToPx, yToPx, clipId } = ctx;
+            const xSpan = Math.max(1e-9, xDomain[1] - xDomain[0]);
+            const ySpan = Math.max(1e-9, yDomain[1] - yDomain[0]);
+            const yTicks = computeAxisTicks(
+              yDomain[0],
+              yDomain[1],
+              Math.max(4, Math.min(6, Math.floor(plotH / 38)))
+            );
+            const xTicks = computeAxisTicks(
+              xDomain[0],
+              xDomain[1],
+              Math.max(5, Math.min(10, Math.floor(plotW / 58))),
+              isDiscrete
+            );
 
-          <div
-            className={`relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden select-none ${
-              isSideBySide ? 'h-56 lg:flex-1 lg:min-h-0' : 'h-56'
-            }`}
-          >
-            <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-full">
-              {/* Horizontal Baseline & Top Asymptote 1.00 */}
-              <line x1={pad.left} y1={pad.top + plotH} x2={pad.left + plotW} y2={pad.top + plotH} stroke="#8A8882" strokeWidth="1.5" />
-              <line x1={pad.left} y1={pad.top} x2={pad.left + plotW} y2={pad.top} stroke="#C8C4B8" strokeWidth="1" strokeDasharray="3 3" />
-              <line x1={pad.left} y1={yToPxCdf(0.5)} x2={pad.left + plotW} y2={yToPxCdf(0.5)} stroke="#E2DFD6" strokeWidth="1" strokeDasharray="2 2" />
+            // Dynamically resampled continuous CDF over active xDomain
+            let cdfCurvePath = '';
+            if (!isDiscrete) {
+              const steps = 180;
+              const pts: string[] = [];
+              for (let i = 0; i <= steps; i++) {
+                const xv = xDomain[0] + (i / steps) * xSpan;
+                pts.push(`${i === 0 ? 'M' : 'L'} ${xToPx(xv).toFixed(1)} ${yToPx(evalCdf(xv)).toFixed(1)}`);
+              }
+              cdfCurvePath = pts.join(' ');
+            }
 
-              {/* Continuous Curve */}
-              {continuousCdfPath && (
-                <path d={continuousCdfPath} fill="none" stroke="#C85A32" strokeWidth="2.5" />
-              )}
+            const kMin = Math.floor(xDomain[0] - 1);
+            const kMax = Math.ceil(xDomain[1] + 1);
+            const cutoffVal = evalCdf(cutoffX);
+            const cutoffPx = xToPx(cutoffX);
+            const cutoffPy = yToPx(cutoffVal);
 
-              {/* Discrete Staircase CDF */}
-              {isDiscrete &&
-                Array.from({ length: Math.ceil(domain.max - domain.min + 1) }, (_, i) => {
-                  const k = Math.floor(domain.min) + i;
-                  const cdfVal = evalCdf(k);
-                  const px1 = xToPx(k);
-                  const px2 = xToPx(k + 1);
-                  const py = yToPxCdf(cdfVal);
+            return (
+              <>
+                {/* Horizontal Y Grid & Ticks */}
+                {yTicks.map((val, idx) => {
+                  const py = yToPx(val);
+                  if (py < pad.top - 1 || py > pad.top + plotH + 1) return null;
+                  const isZero = Math.abs(val) < 1e-10;
+                  const isOne = Math.abs(val - 1) < 1e-10;
                   return (
-                    <g key={k}>
-                      <line x1={px1} y1={py} x2={px2} y2={py} stroke="#C85A32" strokeWidth="2" />
-                      <circle cx={px1} cy={py} r="2.5" fill="#C85A32" />
+                    <g key={`cdf-y-${idx}`}>
+                      <line
+                        x1={pad.left}
+                        y1={py}
+                        x2={pad.left + plotW}
+                        y2={py}
+                        stroke={isZero ? '#8A8882' : isOne ? '#C8C4B8' : '#E6E4DD'}
+                        strokeWidth={isZero ? '1.5' : '1'}
+                        strokeDasharray={isZero ? undefined : isOne ? '3 3' : '2 3'}
+                      />
+                      <text
+                        x={pad.left - 6}
+                        y={py + 3}
+                        fill="#75736E"
+                        fontSize="9"
+                        fontFamily="monospace"
+                        textAnchor="end"
+                      >
+                        {formatDynamicTick(val, ySpan)}
+                      </text>
                     </g>
                   );
                 })}
 
-              {/* Cutoff Indicator Lines & Dot on CDF */}
-              <line
-                x1={xToPx(cutoffX)}
-                y1={pad.top}
-                x2={xToPx(cutoffX)}
-                y2={pad.top + plotH}
-                stroke="#1A1917"
-                strokeWidth="1.5"
-                strokeDasharray="3 3"
-              />
-              <line
-                x1={pad.left}
-                y1={yToPxCdf(evalCdf(cutoffX))}
-                x2={xToPx(cutoffX)}
-                y2={yToPxCdf(evalCdf(cutoffX))}
-                stroke="#1A1917"
-                strokeWidth="1.5"
-                strokeDasharray="3 3"
-              />
-              <circle
-                cx={xToPx(cutoffX)}
-                cy={yToPxCdf(evalCdf(cutoffX))}
-                r="4.5"
-                fill="#C85A32"
-                stroke="#FFFFFF"
-                strokeWidth="2"
-              />
-              <text
-                x={pad.left + 8}
-                y={Math.max(pad.top + 12, yToPxCdf(evalCdf(cutoffX)) - 5)}
-                fill="#C85A32"
-                fontSize="10"
-                fontFamily="monospace"
-                fontWeight="bold"
-              >
-                F(x) = {evalCdf(cutoffX).toFixed(3)}
-              </text>
-            </svg>
-          </div>
-        </div>
+                {/* Axes Spines */}
+                <line
+                  x1={pad.left}
+                  y1={pad.top}
+                  x2={pad.left}
+                  y2={pad.top + plotH}
+                  stroke="#8A8882"
+                  strokeWidth="1.2"
+                />
+                <line
+                  x1={pad.left}
+                  y1={pad.top + plotH}
+                  x2={pad.left + plotW}
+                  y2={pad.top + plotH}
+                  stroke="#8A8882"
+                  strokeWidth="1.5"
+                />
+
+                {/* Clipped Data Layer */}
+                <g clipPath={`url(#${clipId})`}>
+                  {/* Continuous Curve */}
+                  {cdfCurvePath && (
+                    <path d={cdfCurvePath} fill="none" stroke="#C85A32" strokeWidth="2.5" />
+                  )}
+
+                  {/* Discrete Staircase CDF */}
+                  {isDiscrete &&
+                    kMax >= kMin &&
+                    Array.from({ length: Math.min(400, kMax - kMin + 1) }, (_, i) => {
+                      const k = kMin + i;
+                      const cdfVal = evalCdf(k);
+                      const px1 = xToPx(k);
+                      const px2 = xToPx(k + 1);
+                      const py = yToPx(cdfVal);
+                      return (
+                        <g key={k}>
+                          <line x1={px1} y1={py} x2={px2} y2={py} stroke="#C85A32" strokeWidth="2" />
+                          <circle cx={px1} cy={py} r="2.5" fill="#C85A32" />
+                        </g>
+                      );
+                    })}
+
+                  {/* Cutoff Indicator Lines & Dot on CDF */}
+                  {cutoffPx >= pad.left - 1 && cutoffPx <= pad.left + plotW + 1 && (
+                    <line
+                      x1={cutoffPx}
+                      y1={pad.top}
+                      x2={cutoffPx}
+                      y2={pad.top + plotH}
+                      stroke="#1A1917"
+                      strokeWidth="1.5"
+                      strokeDasharray="3 3"
+                    />
+                  )}
+                  {cutoffPy >= pad.top - 1 && cutoffPy <= pad.top + plotH + 1 && (
+                    <line
+                      x1={pad.left}
+                      y1={cutoffPy}
+                      x2={Math.min(pad.left + plotW, Math.max(pad.left, cutoffPx))}
+                      y2={cutoffPy}
+                      stroke="#1A1917"
+                      strokeWidth="1.5"
+                      strokeDasharray="3 3"
+                    />
+                  )}
+                  {cutoffPx >= pad.left - 4 &&
+                    cutoffPx <= pad.left + plotW + 4 &&
+                    cutoffPy >= pad.top - 4 &&
+                    cutoffPy <= pad.top + plotH + 4 && (
+                      <circle
+                        cx={cutoffPx}
+                        cy={cutoffPy}
+                        r="4.5"
+                        fill="#C85A32"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      />
+                    )}
+                </g>
+
+                {/* Live F(x) Callout */}
+                <text
+                  x={pad.left + 8}
+                  y={Math.min(pad.top + plotH - 8, Math.max(pad.top + 13, cutoffPy - 6))}
+                  fill="#C85A32"
+                  fontSize="10"
+                  fontFamily="monospace"
+                  fontWeight="bold"
+                >
+                  F(x) = {cutoffVal.toFixed(3)}
+                </text>
+
+                {/* X-Axis Ticks & Labels */}
+                {xTicks.map((val, idx) => {
+                  const px = xToPx(val);
+                  if (px < pad.left - 1 || px > pad.left + plotW + 1) return null;
+                  return (
+                    <g key={`cdf-x-${idx}`}>
+                      <line
+                        x1={px}
+                        y1={pad.top + plotH}
+                        x2={px}
+                        y2={pad.top + plotH + 4}
+                        stroke="#8A8882"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={px}
+                        y={pad.top + plotH + 15}
+                        fill="#75736E"
+                        fontSize="9"
+                        fontFamily="monospace"
+                        textAnchor="middle"
+                      >
+                        {formatDynamicTick(val, xSpan, isDiscrete)}
+                      </text>
+                    </g>
+                  );
+                })}
+              </>
+            );
+          }}
+        </InteractiveChartViewport>
       )}
     </div>
   );

@@ -77,11 +77,14 @@ export function logGamma(z: number): number {
   return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
 }
 
+// Alias for Lanczos log-gamma ln(Gamma(z))
+export const lgamma = logGamma;
+
 // Log combinations ln(n! / (k! * (n-k)!)) to avoid overflow with large n
 export function logComb(n: number, k: number): number {
   if (k < 0 || k > n) return -Infinity;
   if (k === 0 || k === n) return 0;
-  return logGamma(n + 1) - logGamma(k + 1) - logGamma(n - k + 1);
+  return lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1);
 }
 
 // ==================== DISTRIBUTION EVALUATIONS ====================
@@ -108,38 +111,46 @@ export function normalCdf(x: number, mu: number, sigma: number): number {
   return 0.5 * (1 + erf((x - mu) / (s * Math.SQRT2)));
 }
 
-// Binomial Distribution (includes Bernoulli when n=1)
+// Binomial Distribution (includes Bernoulli when n=1), computed in log-space via lgamma
 export function binomialPmf(k: number, n: number, p: number): number {
-  const roundedK = Math.round(k);
-  if (roundedK < 0 || roundedK > n) return 0;
-  if (p === 0) return roundedK === 0 ? 1 : 0;
-  if (p === 1) return roundedK === n ? 1 : 0;
-  const lp = logComb(n, roundedK) + roundedK * Math.log(p) + (n - roundedK) * Math.log(1 - p);
+  const intN = Math.round(n);
+  const intK = Math.round(k);
+  if (intN < 0 || intK < 0 || intK > intN) return 0;
+  if (p <= 0) return intK === 0 ? 1 : 0;
+  if (p >= 1) return intK === intN ? 1 : 0;
+  const lp =
+    lgamma(intN + 1) -
+    lgamma(intK + 1) -
+    lgamma(intN - intK + 1) +
+    intK * Math.log(p) +
+    (intN - intK) * Math.log(1 - p);
   return Math.exp(lp);
 }
 
 export function binomialCdf(k: number, n: number, p: number): number {
-  const floorK = Math.floor(k);
+  const intN = Math.round(n);
+  const floorK = Math.floor(k + 1e-12);
   if (floorK < 0) return 0;
-  if (floorK >= n) return 1;
+  if (floorK >= intN) return 1;
   let sum = 0;
   for (let i = 0; i <= floorK; i++) {
-    sum += binomialPmf(i, n, p);
+    sum += binomialPmf(i, intN, p);
   }
   return Math.min(1, Math.max(0, sum));
 }
 
-// Poisson Distribution
+// Poisson Distribution, computed in log-space via lgamma
 export function poissonPmf(k: number, lambda: number): number {
-  const roundedK = Math.round(k);
-  if (roundedK < 0) return 0;
-  const l = Math.max(1e-4, lambda);
-  const lp = roundedK * Math.log(l) - l - logGamma(roundedK + 1);
+  const intK = Math.round(k);
+  if (intK < 0) return 0;
+  if (lambda <= 0) return intK === 0 ? 1 : 0;
+  const l = Math.max(1e-9, lambda);
+  const lp = intK * Math.log(l) - l - lgamma(intK + 1);
   return Math.exp(lp);
 }
 
 export function poissonCdf(k: number, lambda: number): number {
-  const floorK = Math.floor(k);
+  const floorK = Math.floor(k + 1e-12);
   if (floorK < 0) return 0;
   let sum = 0;
   for (let i = 0; i <= floorK; i++) {
@@ -185,7 +196,7 @@ export function uniformDiscPmf(k: number, a: number, b: number): number {
 export function uniformDiscCdf(k: number, a: number, b: number): number {
   const low = Math.round(Math.min(a, b));
   const high = Math.round(Math.max(a, b));
-  const floorK = Math.floor(k);
+  const floorK = Math.floor(k + 1e-12);
   if (floorK < low) return 0;
   if (floorK >= high) return 1;
   return (floorK - low + 1) / (high - low + 1);
@@ -397,3 +408,72 @@ export function computeDescriptiveStats(
     rows,
   };
 }
+
+// Two-tailed 95% Student's t critical value (alpha = 0.05, p = 0.975) for df >= 1
+const T_CRIT_95_TABLE: Record<number, number> = {
+  1: 12.7062, 2: 4.3027, 3: 3.1824, 4: 2.7764, 5: 2.5706,
+  6: 2.4469, 7: 2.3646, 8: 2.3060, 9: 2.2622, 10: 2.2281,
+  11: 2.2010, 12: 2.1788, 13: 2.1604, 14: 2.1448, 15: 2.1314,
+  16: 2.1199, 17: 2.1098, 18: 2.1009, 19: 2.0930, 20: 2.0860,
+  21: 2.0796, 22: 2.0739, 23: 2.0687, 24: 2.0639, 25: 2.0595,
+  26: 2.0555, 27: 2.0518, 28: 2.0484, 29: 2.0452, 30: 2.0423,
+};
+
+export function studentTCritical95(df: number): number {
+  const k = Math.max(1, Math.round(df));
+  if (k <= 30) return T_CRIT_95_TABLE[k];
+  // Cornish-Fisher expansion for z = 1.95996398454 (error < 1e-5 for df > 30)
+  const z = 1.95996398454;
+  const z3 = z * z * z;
+  const z5 = z3 * z * z;
+  return z + (z3 + z) / (4 * k) + (5 * z5 + 16 * z3 + 3 * z) / (96 * k * k);
+}
+
+export interface JarqueBeraResult {
+  statistic: number;
+  pValue: number;
+  isNormal: boolean;
+  lowSampleSize: boolean;
+}
+
+export function computeJarqueBera(numbers: number[]): JarqueBeraResult | null {
+  const clean = numbers.filter((x) => !isNaN(x) && isFinite(x));
+  const n = clean.length;
+  if (n < 3) return null;
+
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += clean[i];
+  const mean = sum / n;
+
+  let m2 = 0;
+  let m3 = 0;
+  let m4 = 0;
+  for (let i = 0; i < n; i++) {
+    const d = clean[i] - mean;
+    const d2 = d * d;
+    m2 += d2;
+    m3 += d2 * d;
+    m4 += d2 * d2;
+  }
+  m2 /= n;
+  m3 /= n;
+  m4 /= n;
+
+  if (m2 <= 1e-12) {
+    return { statistic: 0, pValue: 1, isNormal: true, lowSampleSize: n < 8 };
+  }
+
+  const skew = m3 / Math.pow(m2, 1.5);
+  const excessKurt = m4 / (m2 * m2) - 3;
+  const statistic = (n / 6) * (skew * skew + (excessKurt * excessKurt) / 4);
+  // Exact chi-square(df=2) survival function: P(X >= JB) = exp(-JB / 2)
+  const pValue = Math.exp(-statistic / 2);
+
+  return {
+    statistic,
+    pValue,
+    isNormal: pValue >= 0.05,
+    lowSampleSize: n < 8,
+  };
+}
+
