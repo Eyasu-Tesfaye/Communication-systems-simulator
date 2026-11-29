@@ -53,6 +53,7 @@ import {
   evaluateSsbLpfMagnitude,
 } from './ssb/ssbMathEngine';
 import { SsbAudioLab } from './ssb/SsbAudioLab';
+import { SsbNoiseAnalysisSection } from './ssb/SsbNoiseAnalysisSection';
 
 interface Module2_3_SSBProps {
   onNavigateHome: () => void;
@@ -2411,6 +2412,13 @@ export const Module2_3_SSB: React.FC<Module2_3_SSBProps> = ({
             onSwitchToOscilloscope={() => setActiveLabTab('oscilloscope')}
           />
         )}
+
+        {/* SSB-SC NOISE PERFORMANCE & ANALYSIS (Sections 06, 07 & 08) */}
+        <SsbNoiseAnalysisSection
+          ssbParams={params}
+          onChangeSideband={(mode) => updateParams({ sideband: mode })}
+          isGridVisible={isGridVisible}
+        />
 
         {/* 3. Lower Section: Analytical Formulation, Key Physical Principles & Curricular Topics (Matches DSB-SC) */}
         <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
