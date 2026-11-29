@@ -133,17 +133,17 @@ export function evalVsbFilter(
     return 0;
   } else {
     // Violates H(f + fc) + H(f - fc) = 1:
-    // Shifted cutoff & non-flat gain slope across the sideband
-    const start = fc - 0.25 * safeFv;
-    const midEnd = fc + safeFv;
+    // Shifted cutoff & non-complementary curved gain across the sideband
+    const start = fc - 0.1 * safeFv;
+    const midEnd = fc + 0.5 * safeFv;
     const passEnd = fc + W + 1.0;
     if (absF <= start) return 0;
     if (absF < midEnd) {
-      return 0.45 * ((absF - start) / Math.max(1e-6, midEnd - start));
+      return 0.25 * ((absF - start) / Math.max(1e-6, midEnd - start));
     }
     if (absF <= passEnd) {
-      const frac = Math.min(1, (absF - midEnd) / Math.max(1e-6, W - safeFv));
-      return 0.45 + 0.72 * frac;
+      const frac = Math.min(1, (absF - midEnd) / Math.max(0.5, W - 0.5 * safeFv));
+      return 0.25 + 0.9 * Math.pow(frac, 1.8);
     }
     return 0;
   }

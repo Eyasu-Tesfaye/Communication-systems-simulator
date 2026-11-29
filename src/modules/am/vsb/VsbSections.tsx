@@ -18,6 +18,7 @@ import {
   AlertTriangle,
   Tv,
   BookOpen,
+  ArrowDown,
 } from 'lucide-react';
 import { MathView } from '../../../components/MathView';
 import {
@@ -173,7 +174,6 @@ export const VsbSpectrumComparisonSection: React.FC<VsbSectionProps> = ({
           badgeText="Strong Low-Freq Content"
           badgeVariant="neutral"
           isGridVisible={isGridVisible}
-          heightClass="h-[148px]"
         />
 
         <VsbTwoSidedSpectrumPlot
@@ -189,7 +189,7 @@ export const VsbSpectrumComparisonSection: React.FC<VsbSectionProps> = ({
           badgeText="Simple Implementation"
           badgeVariant="teal"
           isGridVisible={isGridVisible}
-          heightClass="h-[148px]"
+          yAxisMax={0.62}
         />
 
         <VsbTwoSidedSpectrumPlot
@@ -205,7 +205,7 @@ export const VsbSpectrumComparisonSection: React.FC<VsbSectionProps> = ({
           badgeText="Narrowest BW · Hard for Video"
           badgeVariant="emerald"
           isGridVisible={isGridVisible}
-          heightClass="h-[148px]"
+          yAxisMax={0.62}
         />
 
         <VsbTwoSidedSpectrumPlot
@@ -223,7 +223,7 @@ export const VsbSpectrumComparisonSection: React.FC<VsbSectionProps> = ({
           badgeVariant="accent"
           highlightVestige={true}
           isGridVisible={isGridVisible}
-          heightClass="h-[155px]"
+          yAxisMax={0.62}
         />
       </div>
 
@@ -286,10 +286,68 @@ export const VsbModulatorSection: React.FC<VsbSectionProps> = ({
           </button>
         </div>
 
-        <div className="w-full overflow-x-auto">
+        {/* Mobile Stacked Flow (<640px, zero horizontal overflow) */}
+        <div className="sm:hidden flex flex-col items-stretch gap-1.5 text-center">
+          <div className="rounded-md bg-[#FAF9F6] border border-[#E6E4DD] px-3 py-2">
+            <div className="text-xs font-mono font-bold text-[#1A1917]">Message m(t)</div>
+            <div className="text-[11px] font-mono text-[#75736E]">
+              BW = <MathView math={TEX.W} /> ({params.W.toFixed(1)} Hz)
+            </div>
+          </div>
+
+          <div className="flex justify-center text-[#585651]">
+            <ArrowDown className="w-4 h-4" />
+          </div>
+
+          <div className="rounded-md bg-[#FBF4F0] border border-[#C85A32] px-3 py-2">
+            <div className="text-xs font-mono font-bold text-[#C85A32]">
+              Product Modulator (×)
+            </div>
+            <div className="text-[11px] font-mono font-semibold text-[#2E6F7E]">
+              Carrier: <MathView math={TEX.Ac} /> cos(2π <MathView math={TEX.fc} /> t) → DSB-SC (2W)
+            </div>
+          </div>
+
+          <div className="flex justify-center text-[#585651]">
+            <ArrowDown className="w-4 h-4" />
+          </div>
+
+          <div
+            className={`rounded-md border px-3 py-2 ${
+              isConditionSatisfied
+                ? 'bg-[#F0FDF4] border-[#059669]'
+                : 'bg-[#FEF2F2] border-[#DC2626]'
+            }`}
+          >
+            <div className="text-xs font-mono font-bold text-[#1A1917]">
+              VSB Shaping Filter <MathView math={TEX.Hf} />
+            </div>
+            <div className="text-[11px] font-mono text-[#585651]">
+              {isConditionSatisfied
+                ? 'H(f+fc) + H(f-fc) = 1 on [-W, W]'
+                : 'Symmetry Condition Violated'}
+            </div>
+          </div>
+
+          <div className="flex justify-center text-[#585651]">
+            <ArrowDown className="w-4 h-4" />
+          </div>
+
+          <div className="rounded-md bg-[#FBF4F0] border border-[#C85A32] px-3 py-2">
+            <div className="text-xs font-mono font-bold text-[#C85A32]">
+              VSB Output s(t)
+            </div>
+            <div className="text-[11px] font-mono text-[#585651]">
+              BW = W + fv = {(params.W + effectiveFv).toFixed(2)} Hz
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop & Tablet Vector Diagram (>=640px, responsive viewBox) */}
+        <div className="hidden sm:block w-full">
           <svg
             viewBox="0 0 760 120"
-            className="w-full min-w-[540px] h-[112px] select-none"
+            className="w-full h-auto block select-none"
             role="img"
             aria-label="VSB Modulator Block Diagram"
           >
@@ -402,7 +460,7 @@ export const VsbModulatorSection: React.FC<VsbSectionProps> = ({
         badgeVariant="accent"
         highlightVestige={true}
         isGridVisible={isGridVisible}
-        heightClass="h-[175px]"
+        yAxisMax={0.62}
       />
 
       {/* Plot 3: H(f + fc) + H(f - fc) Condition Verification */}
@@ -487,10 +545,68 @@ export const VsbDemodulationSection: React.FC<VsbSectionProps> = ({
           </div>
         </div>
 
-        <div className="w-full overflow-x-auto">
+        {/* Mobile Stacked Flow (<640px, zero horizontal overflow) */}
+        <div className="sm:hidden flex flex-col items-stretch gap-1.5 text-center">
+          <div className="rounded-md bg-[#FBF4F0] border border-[#C85A32] px-3 py-2">
+            <div className="text-xs font-mono font-bold text-[#C85A32]">VSB Input s(t)</div>
+            <div className="text-[11px] font-mono text-[#585651]">Received VSB Signal</div>
+          </div>
+
+          <div className="flex justify-center text-[#585651]">
+            <ArrowDown className="w-4 h-4" />
+          </div>
+
+          <div className="rounded-md bg-[#FAF9F6] border border-[#1A1917]/40 px-3 py-2">
+            <div className="text-xs font-mono font-bold text-[#1A1917]">
+              Product Modulator (×)
+            </div>
+            <div className="text-[11px] font-mono font-semibold text-[#2E6F7E]">
+              Local Carrier: cos(2π <MathView math={TEX.fc} /> t) (Synced) → v(t)
+            </div>
+          </div>
+
+          <div className="flex justify-center text-[#585651]">
+            <ArrowDown className="w-4 h-4" />
+          </div>
+
+          <div className="rounded-md bg-[#FAF9F6] border border-[#2E6F7E] px-3 py-2">
+            <div className="text-xs font-mono font-bold text-[#1A1917]">
+              Low-Pass Filter (LPF)
+            </div>
+            <div className="text-[11px] font-mono text-[#585651]">
+              Passes |f| ≤ <MathView math={TEX.W} /> ({params.W.toFixed(1)} Hz)
+            </div>
+          </div>
+
+          <div className="flex justify-center text-[#585651]">
+            <ArrowDown className="w-4 h-4" />
+          </div>
+
+          <div
+            className={`rounded-md border px-3 py-2 ${
+              isConditionSatisfied
+                ? 'bg-[#F0FDF4] border-[#059669]'
+                : 'bg-[#FEF2F2] border-[#DC2626]'
+            }`}
+          >
+            <div
+              className={`text-xs font-mono font-bold ${
+                isConditionSatisfied ? 'text-[#059669]' : 'text-[#B91C1C]'
+              }`}
+            >
+              Recovered Output
+            </div>
+            <div className="text-[11px] font-mono text-[#585651]">
+              {isConditionSatisfied ? 'Distortionless' : 'Distorted Output'}
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop & Tablet Vector Diagram (>=640px, responsive viewBox) */}
+        <div className="hidden sm:block w-full">
           <svg
             viewBox="0 0 760 112"
-            className="w-full min-w-[540px] h-[105px] select-none"
+            className="w-full h-auto block select-none"
             role="img"
             aria-label="Coherent VSB Detector Block Diagram"
           >
@@ -673,7 +789,6 @@ export const VsbDemodulationSection: React.FC<VsbSectionProps> = ({
           onSeekTime={onSeekTime}
           tWindow={tWindow}
           isGridVisible={isGridVisible}
-          heightClass="h-[168px]"
         />
 
         <VsbTimePlot
@@ -687,7 +802,6 @@ export const VsbDemodulationSection: React.FC<VsbSectionProps> = ({
           onSeekTime={onSeekTime}
           tWindow={tWindow}
           isGridVisible={isGridVisible}
-          heightClass="h-[168px]"
         />
 
         <VsbTimePlot
@@ -701,7 +815,6 @@ export const VsbDemodulationSection: React.FC<VsbSectionProps> = ({
           onSeekTime={onSeekTime}
           tWindow={tWindow}
           isGridVisible={isGridVisible}
-          heightClass="h-[168px]"
         />
 
         <VsbTimePlot
@@ -712,17 +825,16 @@ export const VsbDemodulationSection: React.FC<VsbSectionProps> = ({
               : 'Condition violated -> Amplitude & waveform distortion'
           }
           timeSteps={sim.timeSteps}
-          values={sim.message}
-          primaryLabel="Original m(t)"
-          primaryColor="#2E6F7E"
-          secondaryValues={sim.recoveredMessage}
-          secondaryLabel="Recovered"
-          secondaryColor={isConditionSatisfied ? '#059669' : '#DC2626'}
+          values={sim.recoveredMessage}
+          primaryLabel="Recovered"
+          primaryColor={isConditionSatisfied ? '#059669' : '#DC2626'}
+          secondaryValues={sim.message}
+          secondaryLabel="Original m(t)"
+          secondaryColor="#2E6F7E"
           simTime={simTime}
           onSeekTime={onSeekTime}
           tWindow={tWindow}
           isGridVisible={isGridVisible}
-          heightClass="h-[185px]"
           badgeText={isConditionSatisfied ? 'RMSE ≈ 0 V' : `Distorted (RMSE ${rmse.toFixed(3)} V)`}
           badgeVariant={isConditionSatisfied ? 'emerald' : 'accent'}
         />

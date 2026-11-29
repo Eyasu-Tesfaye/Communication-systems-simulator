@@ -1,6 +1,7 @@
 /**
  * High-Precision Frequency-Domain & Time-Domain SVG Plots for Module 2.4 (VSB)
- * Matches the warm Signal Lab aesthetic of Module 2.3 (SSB).
+ * Responsive aspect-matched SVG viewBoxes with crisp phone-readable typography
+ * and zero vertical letterboxing above/below plots.
  */
 
 import React, { useRef, useMemo, useCallback } from 'react';
@@ -30,7 +31,6 @@ interface VsbTwoSidedSpectrumPlotProps {
   badgeVariant?: 'accent' | 'emerald' | 'teal' | 'neutral';
   highlightVestige?: boolean;
   isGridVisible: boolean;
-  heightClass?: string;
   yAxisMax?: number;
 }
 
@@ -49,15 +49,14 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
   badgeVariant = 'neutral',
   highlightVestige = false,
   isGridVisible,
-  heightClass = 'h-[155px]',
-  yAxisMax = 1.15,
+  yAxisMax = 1.12,
 }) => {
-  const SVG_W = 780;
-  const SVG_H = 168;
-  const PAD_L = 52;
-  const PAD_R = 20;
-  const PAD_T = 26;
-  const PAD_B = 30;
+  const SVG_W = 540;
+  const SVG_H = 156;
+  const PAD_L = 40;
+  const PAD_R = 14;
+  const PAD_T = 20;
+  const PAD_B = 32;
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
   const baseY = PAD_T + plotH;
@@ -114,7 +113,7 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
   }, [curve, mapX, mapY, baseY, highlightVestige, fc, fv]);
 
   const freqTicks = useMemo(() => {
-    const step = maxFreq <= 28 ? 4 : maxFreq <= 44 ? 8 : 10;
+    const step = maxFreq <= 28 ? 8 : maxFreq <= 44 ? 12 : 16;
     const arr: number[] = [0];
     for (let f = step; f <= maxFreq; f += step) {
       arr.unshift(-f);
@@ -122,6 +121,10 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
     }
     return arr;
   }, [maxFreq]);
+
+  const yTicks = useMemo(() => {
+    return yAxisMax <= 0.75 ? [0, 0.25, 0.5] : [0, 0.5, 1.0];
+  }, [yAxisMax]);
 
   const badgeStyle =
     badgeVariant === 'accent'
@@ -133,12 +136,12 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
       : 'bg-[#FAF9F6] text-[#585651] border-[#E6E4DD]';
 
   return (
-    <div className="bg-white rounded-lg border border-[#E6E4DD] p-3 shadow-2xs space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD]">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="bg-white rounded-lg border border-[#E6E4DD] p-2.5 sm:p-3 shadow-2xs space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[#E6E4DD]">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <h3 className="text-xs font-mono font-bold text-[#1A1917]">{title}</h3>
           {badgeText && (
-            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${badgeStyle}`}>
+            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${badgeStyle}`}>
               {badgeText}
             </span>
           )}
@@ -153,8 +156,13 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
         )}
       </div>
 
-      <div className={`relative w-full ${heightClass} bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden`}>
-        <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} preserveAspectRatio="xMidYMid meet" className="w-full h-full select-none" role="img" aria-label={title}>
+      <div className="relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden">
+        <svg
+          viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+          className="w-full h-auto block select-none"
+          role="img"
+          aria-label={title}
+        >
           {/* Grid */}
           {isGridVisible &&
             freqTicks.map((f) => (
@@ -171,18 +179,20 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
             ))}
 
           {isGridVisible &&
-            [0.5, 1.0].map((v) => (
-              <line
-                key={`hg-${v}`}
-                x1={PAD_L}
-                y1={mapY(v)}
-                x2={SVG_W - PAD_R}
-                y2={mapY(v)}
-                stroke="#E6E4DD"
-                strokeWidth="0.8"
-                strokeDasharray="3 3"
-              />
-            ))}
+            yTicks
+              .filter((v) => v > 0)
+              .map((v) => (
+                <line
+                  key={`hg-${v}`}
+                  x1={PAD_L}
+                  y1={mapY(v)}
+                  x2={SVG_W - PAD_R}
+                  y2={mapY(v)}
+                  stroke="#E6E4DD"
+                  strokeWidth="0.8"
+                  strokeDasharray="3 3"
+                />
+              ))}
 
           {/* Carrier Reference Markers (±fc) */}
           {fc !== undefined &&
@@ -199,9 +209,9 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
                 />
                 <text
                   x={mapX(fMark)}
-                  y={PAD_T - 6}
+                  y={PAD_T - 5}
                   textAnchor="middle"
-                  className="text-[9.5px] font-mono font-bold fill-[#585651]"
+                  className="text-[10.5px] font-mono font-bold fill-[#585651]"
                 >
                   {fMark > 0 ? `+fc (${fc})` : `-fc (-${fc})`}
                 </text>
@@ -223,10 +233,10 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
                   strokeDasharray="3 3"
                 />
               ))}
-              <text x={mapX(-W)} y={PAD_T - 6} textAnchor="middle" className="text-[9.5px] font-mono font-bold fill-[#585651]">
+              <text x={mapX(-W) - 4} y={PAD_T - 5} textAnchor="end" className="text-[10.5px] font-mono font-bold fill-[#585651]">
                 -W
               </text>
-              <text x={mapX(W)} y={PAD_T - 6} textAnchor="middle" className="text-[9.5px] font-mono font-bold fill-[#585651]">
+              <text x={mapX(W) + 4} y={PAD_T - 5} textAnchor="start" className="text-[10.5px] font-mono font-bold fill-[#585651]">
                 +W
               </text>
             </g>
@@ -237,10 +247,10 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
 
           {/* Optional Vestige Highlight */}
           {highlightVestige && vestigeRightPath && (
-            <path d={vestigeRightPath} fill="#D97706" fillOpacity="0.32" />
+            <path d={vestigeRightPath} fill="#D97706" fillOpacity="0.34" />
           )}
           {highlightVestige && vestigeLeftPath && (
-            <path d={vestigeLeftPath} fill="#D97706" fillOpacity="0.32" />
+            <path d={vestigeLeftPath} fill="#D97706" fillOpacity="0.34" />
           )}
 
           {/* Spectrum Envelope Curve */}
@@ -249,12 +259,12 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
           {/* Vestige label */}
           {highlightVestige && fc !== undefined && fv !== undefined && (
             <text
-              x={mapX(fc - fv * 0.5)}
-              y={baseY - 12}
+              x={mapX(fc - fv * 0.5) - 4}
+              y={baseY - 10}
               textAnchor="end"
-              className="text-[9px] font-mono font-bold fill-[#B45309]"
+              className="text-[10px] font-mono font-bold fill-[#B45309]"
             >
-              vestige fv
+              vestige
             </text>
           )}
 
@@ -263,15 +273,15 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
           <line x1={PAD_L} y1={baseY} x2={SVG_W - PAD_R} y2={baseY} stroke="#1A1917" strokeWidth="1.2" />
 
           {/* Y ticks */}
-          {[0, 0.5, 1.0].map((v) => (
+          {yTicks.map((v) => (
             <text
               key={`yt-${v}`}
-              x={PAD_L - 6}
+              x={PAD_L - 5}
               y={mapY(v) + 3.5}
               textAnchor="end"
-              className="text-[9px] font-mono fill-[#75736E]"
+              className="text-[10px] font-mono fill-[#75736E]"
             >
-              {v.toFixed(1)}
+              {v === 0.25 ? '0.25' : v.toFixed(1)}
             </text>
           ))}
 
@@ -280,15 +290,15 @@ export const VsbTwoSidedSpectrumPlot: React.FC<VsbTwoSidedSpectrumPlotProps> = (
             <text
               key={`xt-${f}`}
               x={mapX(f)}
-              y={baseY + 14}
+              y={baseY + 13}
               textAnchor="middle"
-              className={`text-[9px] font-mono ${f === 0 ? 'font-bold fill-[#1A1917]' : 'fill-[#75736E]'}`}
+              className={`text-[10.5px] font-mono ${f === 0 ? 'font-bold fill-[#1A1917]' : 'fill-[#75736E]'}`}
             >
               {f}
             </text>
           ))}
 
-          <text x={SVG_W - PAD_R} y={SVG_H - 3} textAnchor="end" className="text-[9.5px] font-mono font-bold fill-[#585651]">
+          <text x={SVG_W - PAD_R} y={SVG_H - 3} textAnchor="end" className="text-[10px] font-mono font-bold fill-[#585651]">
             Frequency f [Hz] →
           </text>
         </svg>
@@ -319,16 +329,16 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
   satisfiesCondition,
   isGridVisible,
 }) => {
-  const SVG_W = 780;
-  const SVG_H = 215;
-  const PAD_L = 52;
-  const PAD_R = 20;
-  const PAD_T = 32;
+  const SVG_W = 540;
+  const SVG_H = 182;
+  const PAD_L = 40;
+  const PAD_R = 14;
+  const PAD_T = 24;
   const PAD_B = 34;
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
   const baseY = PAD_T + plotH;
-  const yMax = 1.3;
+  const yMax = 1.28;
 
   const mapX = (f: number) => PAD_L + ((f + maxFreq) / (2 * maxFreq)) * plotW;
   const mapY = (v: number) => baseY - (Math.max(0, Math.min(yMax, v)) / yMax) * plotH;
@@ -343,7 +353,7 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
     .join(' ');
 
   const freqTicks = useMemo(() => {
-    const step = maxFreq <= 28 ? 4 : maxFreq <= 44 ? 8 : 10;
+    const step = maxFreq <= 28 ? 8 : maxFreq <= 44 ? 12 : 16;
     const arr: number[] = [0];
     for (let f = step; f <= maxFreq; f += step) {
       arr.unshift(-f);
@@ -352,12 +362,14 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
     return arr;
   }, [maxFreq]);
 
+  const hAtFc = satisfiesCondition ? 0.5 : 0.25 * ((0.1 * fv) / (0.6 * fv));
+
   return (
-    <div className="bg-white rounded-lg border border-[#E6E4DD] p-3.5 shadow-2xs space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E6E4DD]">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="bg-white rounded-lg border border-[#E6E4DD] p-2.5 sm:p-3.5 shadow-2xs space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[#E6E4DD]">
+        <div className="flex flex-wrap items-center gap-1.5">
           <h3 className="text-xs font-mono font-bold text-[#1A1917]">
-            1. DSB-SC Spectrum with VSB Shaping Filter H(f) Overlaid
+            1. DSB-SC Spectrum with Filter H(f) Overlaid
           </h3>
           <span
             className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
@@ -373,7 +385,7 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-0.5 bg-[#2E6F7E]" />
-            <span className="text-[#585651]">DSB-SC Spectrum</span>
+            <span className="text-[#585651]">DSB-SC</span>
           </span>
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-0.5 border-b-2 border-dashed border-[#C85A32]" />
@@ -382,8 +394,8 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
         </div>
       </div>
 
-      <div className="relative w-full h-[205px] bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden">
-        <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} preserveAspectRatio="xMidYMid meet" className="w-full h-full select-none" role="img" aria-label="DSB-SC Spectrum with H(f) Overlay">
+      <div className="relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden">
+        <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="w-full h-auto block select-none" role="img" aria-label="DSB-SC Spectrum with H(f) Overlay">
           {isGridVisible &&
             freqTicks.map((f) => (
               <line
@@ -423,7 +435,7 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
               width={Math.max(2, mapX(f2) - mapX(f1))}
               height={plotH}
               fill="#D97706"
-              fillOpacity="0.11"
+              fillOpacity="0.12"
             />
           ))}
 
@@ -439,15 +451,15 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
                 strokeWidth="1.2"
                 strokeDasharray="4 3"
               />
-              <text x={mapX(fMark)} y={PAD_T - 8} textAnchor="middle" className="text-[9.5px] font-mono font-bold fill-[#585651]">
+              <text x={mapX(fMark)} y={PAD_T - 6} textAnchor="middle" className="text-[10.5px] font-mono font-bold fill-[#585651]">
                 {fMark > 0 ? `+fc` : `-fc`}
               </text>
             </g>
           ))}
 
           {/* DSB-SC Area & Curve */}
-          <path d={dsbArea} fill="#2E6F7E" fillOpacity="0.14" />
-          <path d={dsbLine} fill="none" stroke="#2E6F7E" strokeWidth="2" />
+          <path d={dsbArea} fill="#2E6F7E" fillOpacity="0.15" />
+          <path d={dsbLine} fill="none" stroke="#2E6F7E" strokeWidth="2.1" />
 
           {/* H(f) Filter Overlay */}
           <path d={hLine} fill="none" stroke="#C85A32" strokeWidth="2.4" strokeDasharray="6 3" />
@@ -455,14 +467,14 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
           {/* Point at H(fc) */}
           <circle
             cx={mapX(fc)}
-            cy={mapY(satisfiesCondition ? 0.5 : 0.45 * ((0.25 * fv) / (1.25 * fv)))}
-            r="4.2"
+            cy={mapY(hAtFc)}
+            r="4"
             fill="#C85A32"
             stroke="#FFFFFF"
             strokeWidth="1.5"
           />
-          <text x={mapX(fc + fv + 0.5)} y={mapY(1.0) - 6} className="text-[9.5px] font-mono font-bold fill-[#C85A32]">
-            H(f) = 1 (Passband up to fc+W={fc + W})
+          <text x={SVG_W - PAD_R - 4} y={mapY(1.0) - 6} textAnchor="end" className="text-[10px] font-mono font-bold fill-[#C85A32]">
+            Passband up to fc+W={fc + W} Hz
           </text>
 
           {/* Axes */}
@@ -470,18 +482,18 @@ export const VsbModulatorOverlayPlot: React.FC<VsbModulatorOverlayPlotProps> = (
           <line x1={PAD_L} y1={baseY} x2={SVG_W - PAD_R} y2={baseY} stroke="#1A1917" strokeWidth="1.2" />
 
           {[0, 0.5, 1.0].map((v) => (
-            <text key={`myt-${v}`} x={PAD_L - 6} y={mapY(v) + 3.5} textAnchor="end" className="text-[9.5px] font-mono fill-[#75736E]">
+            <text key={`myt-${v}`} x={PAD_L - 5} y={mapY(v) + 3.5} textAnchor="end" className="text-[10px] font-mono fill-[#75736E]">
               {v.toFixed(1)}
             </text>
           ))}
 
           {freqTicks.map((f) => (
-            <text key={`mxt-${f}`} x={mapX(f)} y={baseY + 14} textAnchor="middle" className="text-[9.5px] font-mono fill-[#75736E]">
+            <text key={`mxt-${f}`} x={mapX(f)} y={baseY + 13} textAnchor="middle" className="text-[10.5px] font-mono fill-[#75736E]">
               {f}
             </text>
           ))}
 
-          <text x={SVG_W - PAD_R} y={SVG_H - 4} textAnchor="end" className="text-[9.5px] font-mono font-bold fill-[#1A1917]">
+          <text x={SVG_W - PAD_R} y={SVG_H - 3} textAnchor="end" className="text-[10px] font-mono font-bold fill-[#1A1917]">
             Frequency f [Hz] →
           </text>
         </svg>
@@ -508,16 +520,16 @@ export const VsbConditionPlot: React.FC<VsbConditionPlotProps> = ({
   isSatisfied,
   isGridVisible,
 }) => {
-  const SVG_W = 780;
-  const SVG_H = 195;
-  const PAD_L = 52;
-  const PAD_R = 20;
-  const PAD_T = 30;
+  const SVG_W = 540;
+  const SVG_H = 168;
+  const PAD_L = 42;
+  const PAD_R = 14;
+  const PAD_T = 22;
   const PAD_B = 34;
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
   const baseY = PAD_T + plotH;
-  const yMax = 1.4;
+  const yMax = 1.35;
 
   const mapX = (f: number) => PAD_L + ((f + W) / (2 * W)) * plotW;
   const mapY = (v: number) => baseY - (Math.max(0, Math.min(yMax, v)) / yMax) * plotH;
@@ -537,14 +549,14 @@ export const VsbConditionPlot: React.FC<VsbConditionPlotProps> = ({
   }, [W, fv]);
 
   return (
-    <div className="bg-white rounded-lg border border-[#E6E4DD] p-3.5 shadow-2xs space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E6E4DD]">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="bg-white rounded-lg border border-[#E6E4DD] p-2.5 sm:p-3.5 shadow-2xs space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[#E6E4DD]">
+        <div className="flex flex-wrap items-center gap-1.5">
           <h3 className="text-xs font-mono font-bold text-[#1A1917]">
-            3. VSB Condition Verification: H(f + fc) + H(f - fc) over [-W, +W]
+            3. VSB Condition Check over [-W, +W]
           </h3>
           <span
-            className={`px-2.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
+            className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
               isSatisfied
                 ? 'bg-[#10B981]/10 text-[#059669] border-[#10B981]/30'
                 : 'bg-[#FEE2E2] text-[#B91C1C] border-[#EF4444]/30'
@@ -557,7 +569,7 @@ export const VsbConditionPlot: React.FC<VsbConditionPlotProps> = ({
         <div className="flex flex-wrap items-center gap-3 text-[10.5px] font-mono">
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-0.5 bg-[#059669]" />
-            <span className="text-[#1A1917] font-semibold">Sum H(f+fc)+H(f-fc)</span>
+            <span className="text-[#1A1917] font-semibold">Sum</span>
           </span>
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-0.5 border-b border-dashed border-[#C85A32]" />
@@ -570,8 +582,8 @@ export const VsbConditionPlot: React.FC<VsbConditionPlotProps> = ({
         </div>
       </div>
 
-      <div className="relative w-full h-[185px] bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden">
-        <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} preserveAspectRatio="xMidYMid meet" className="w-full h-full select-none" role="img" aria-label="VSB Complementary Condition Plot">
+      <div className="relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden">
+        <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="w-full h-auto block select-none" role="img" aria-label="VSB Complementary Condition Plot">
           {isGridVisible &&
             ticks.map((f) => (
               <line
@@ -596,13 +608,13 @@ export const VsbConditionPlot: React.FC<VsbConditionPlotProps> = ({
             strokeDasharray="4 3"
             opacity="0.6"
           />
-          <text x={PAD_L + 6} y={mapY(1.0) - 5} className="text-[9.5px] font-mono font-bold fill-[#1A1917]">
-            Target = 1.0 (Distortionless Recovery)
+          <text x={PAD_L + 6} y={mapY(1.0) - 5} className="text-[10px] font-mono font-bold fill-[#1A1917]">
+            Target = 1.0
           </text>
 
           {/* Individual Shifted Terms */}
-          <path d={hPlusPath} fill="none" stroke="#C85A32" strokeWidth="1.5" strokeDasharray="4 3" opacity="0.8" />
-          <path d={hMinusPath} fill="none" stroke="#2E6F7E" strokeWidth="1.5" strokeDasharray="4 3" opacity="0.8" />
+          <path d={hPlusPath} fill="none" stroke="#C85A32" strokeWidth="1.6" strokeDasharray="4 3" opacity="0.85" />
+          <path d={hMinusPath} fill="none" stroke="#2E6F7E" strokeWidth="1.6" strokeDasharray="4 3" opacity="0.85" />
 
           {/* Sum Curve */}
           <path
@@ -618,19 +630,19 @@ export const VsbConditionPlot: React.FC<VsbConditionPlotProps> = ({
           <line x1={PAD_L} y1={baseY} x2={SVG_W - PAD_R} y2={baseY} stroke="#1A1917" strokeWidth="1.2" />
 
           {[0, 0.5, 1.0, 1.25].map((v) => (
-            <text key={`cyt-${v}`} x={PAD_L - 6} y={mapY(v) + 3.5} textAnchor="end" className="text-[9.5px] font-mono fill-[#75736E]">
+            <text key={`cyt-${v}`} x={PAD_L - 5} y={mapY(v) + 3.5} textAnchor="end" className="text-[10px] font-mono fill-[#75736E]">
               {v.toFixed(2)}
             </text>
           ))}
 
           {ticks.map((f) => (
-            <text key={`cxt-${f}`} x={mapX(f)} y={baseY + 14} textAnchor="middle" className="text-[9.5px] font-mono fill-[#585651]">
+            <text key={`cxt-${f}`} x={mapX(f)} y={baseY + 13} textAnchor="middle" className="text-[10.5px] font-mono fill-[#585651]">
               {f === 0 ? '0' : `${f > 0 ? '+' : ''}${f.toFixed(1)}`}
             </text>
           ))}
 
-          <text x={SVG_W - PAD_R} y={SVG_H - 4} textAnchor="end" className="text-[9.5px] font-mono font-bold fill-[#1A1917]">
-            Baseband Frequency f ∈ [-W, +W] [Hz] →
+          <text x={SVG_W - PAD_R} y={SVG_H - 3} textAnchor="end" className="text-[10px] font-mono font-bold fill-[#1A1917]">
+            Baseband f ∈ [-W, +W] [Hz] →
           </text>
         </svg>
       </div>
@@ -655,7 +667,6 @@ interface VsbTimePlotProps {
   onSeekTime: (t: number) => void;
   tWindow?: number;
   isGridVisible: boolean;
-  heightClass?: string;
   badgeText?: string;
   badgeVariant?: 'accent' | 'emerald' | 'neutral';
 }
@@ -674,18 +685,17 @@ export const VsbTimePlot: React.FC<VsbTimePlotProps> = ({
   onSeekTime,
   tWindow = 1.0,
   isGridVisible,
-  heightClass = 'h-[185px]',
   badgeText,
   badgeVariant = 'neutral',
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef(false);
 
-  const SVG_W = 760;
-  const SVG_H = 198;
-  const PAD_L = 54;
-  const PAD_R = 20;
-  const PAD_T = 34;
+  const SVG_W = 540;
+  const SVG_H = 176;
+  const PAD_L = 44;
+  const PAD_R = 14;
+  const PAD_T = 28;
   const PAD_B = 32;
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
@@ -705,7 +715,7 @@ export const VsbTimePlot: React.FC<VsbTimePlotProps> = ({
         if (a > maxAbs) maxAbs = a;
       }
     }
-    const padded = maxAbs * 1.18;
+    const padded = maxAbs * 1.15;
     if (padded <= 1.5) return 1.5;
     if (padded <= 2.0) return 2.0;
     if (padded <= 2.5) return 2.5;
@@ -782,13 +792,13 @@ export const VsbTimePlot: React.FC<VsbTimePlotProps> = ({
       ? 'bg-[#10B981]/10 text-[#059669] border-[#10B981]/30'
       : 'bg-[#FAF9F6] text-[#585651] border-[#E6E4DD]';
 
-  const PILL_W = secondaryValues ? 250 : 172;
+  const PILL_W = secondaryValues ? 236 : 162;
   const pillX = Math.max(PAD_L + PILL_W / 2, Math.min(SVG_W - PAD_R - PILL_W / 2, cursorX));
 
   return (
-    <div className="bg-white rounded-lg border border-[#E6E4DD] p-3.5 shadow-2xs space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD]">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="bg-white rounded-lg border border-[#E6E4DD] p-2.5 sm:p-3.5 shadow-2xs space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-[#E6E4DD]">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <h3 className="text-xs font-mono font-bold text-[#1A1917]">{title}</h3>
           {badgeText && (
             <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${badgeStyle}`}>
@@ -823,23 +833,22 @@ export const VsbTimePlot: React.FC<VsbTimePlotProps> = ({
         </div>
       </div>
 
-      <div className={`relative w-full ${heightClass} bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden`}>
+      <div className="relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-          preserveAspectRatio="xMidYMid meet"
-          className="w-full h-full select-none cursor-crosshair"
-          onMouseDown={(e) => {
+          className="w-full h-auto block select-none cursor-crosshair touch-pan-y"
+          onPointerDown={(e) => {
             draggingRef.current = true;
             scrubAtClientX(e.clientX);
           }}
-          onMouseMove={(e) => {
+          onPointerMove={(e) => {
             if (draggingRef.current) scrubAtClientX(e.clientX);
           }}
-          onMouseUp={() => {
+          onPointerUp={() => {
             draggingRef.current = false;
           }}
-          onMouseLeave={() => {
+          onPointerLeave={() => {
             draggingRef.current = false;
           }}
           role="img"
@@ -873,41 +882,41 @@ export const VsbTimePlot: React.FC<VsbTimePlotProps> = ({
 
           <rect x={PAD_L} y={PAD_T} width={plotW} height={plotH} fill="none" stroke="#DCD8CE" strokeWidth="1.2" />
 
-          <path d={primaryPath} fill="none" stroke={primaryColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-
           {secondaryValues && (
-            <path d={secondaryPath} fill="none" stroke={secondaryColor} strokeWidth="2" strokeDasharray="5 3" strokeLinecap="round" strokeLinejoin="round" />
+            <path d={secondaryPath} fill="none" stroke={secondaryColor} strokeWidth="2.1" strokeDasharray="5 3" strokeLinecap="round" strokeLinejoin="round" />
           )}
+
+          <path d={primaryPath} fill="none" stroke={primaryColor} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
 
           {/* Vertical Cursor */}
           <line x1={cursorX} y1={PAD_T - 4} x2={cursorX} y2={SVG_H - PAD_B} stroke="#C85A32" strokeWidth="1.6" />
-          <circle cx={cursorX} cy={mapY(currentPrimaryVal)} r="4" fill={primaryColor} stroke="#FFFFFF" strokeWidth="1.5" />
           {secondaryValues && currentSecondaryVal !== null && (
             <circle cx={cursorX} cy={mapY(currentSecondaryVal)} r="4" fill={secondaryColor} stroke="#FFFFFF" strokeWidth="1.5" />
           )}
+          <circle cx={cursorX} cy={mapY(currentPrimaryVal)} r="4" fill={primaryColor} stroke="#FFFFFF" strokeWidth="1.5" />
 
           <g>
-            <rect x={pillX - PILL_W / 2} y={6} width={PILL_W} height={20} rx="4" fill="#1A1917" />
-            <text x={pillX} y={19.5} textAnchor="middle" className="text-[9.5px] font-mono font-bold fill-white">
+            <rect x={pillX - PILL_W / 2} y={4} width={PILL_W} height={19} rx="4" fill="#1A1917" />
+            <text x={pillX} y={16.5} textAnchor="middle" className="text-[9.5px] font-mono font-bold fill-white">
               {secondaryValues && currentSecondaryVal !== null
-                ? `t=${cursorTime.toFixed(2)}s · Orig=${currentPrimaryVal.toFixed(2)}V · Rec=${currentSecondaryVal.toFixed(2)}V`
+                ? `t=${cursorTime.toFixed(2)}s · Rec=${currentPrimaryVal.toFixed(2)}V · Orig=${currentSecondaryVal.toFixed(2)}V`
                 : `t=${cursorTime.toFixed(2)}s · ${currentPrimaryVal >= 0 ? '+' : ''}${currentPrimaryVal.toFixed(2)} V`}
             </text>
           </g>
 
           {[-yMax, 0, yMax].map((v) => (
-            <text key={`yt-${v}`} x={PAD_L - 6} y={mapY(v) + 3.5} textAnchor="end" className="text-[9.5px] font-mono fill-[#75736E]">
+            <text key={`yt-${v}`} x={PAD_L - 5} y={mapY(v) + 3.5} textAnchor="end" className="text-[10px] font-mono fill-[#75736E]">
               {v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1)}
             </text>
           ))}
 
           {ticks.map((t) => (
-            <text key={`xt-${t}`} x={mapX(t)} y={SVG_H - PAD_B + 14} textAnchor="middle" className="text-[9.5px] font-mono fill-[#75736E]">
+            <text key={`xt-${t}`} x={mapX(t)} y={SVG_H - PAD_B + 13} textAnchor="middle" className="text-[10.5px] font-mono fill-[#75736E]">
               {t.toFixed(2)}s
             </text>
           ))}
 
-          <text x={SVG_W - PAD_R} y={SVG_H - 4} textAnchor="end" className="text-[9.5px] font-mono font-bold fill-[#1A1917]">
+          <text x={SVG_W - PAD_R} y={SVG_H - 3} textAnchor="end" className="text-[10px] font-mono font-bold fill-[#1A1917]">
             Time t [s] →
           </text>
         </svg>
