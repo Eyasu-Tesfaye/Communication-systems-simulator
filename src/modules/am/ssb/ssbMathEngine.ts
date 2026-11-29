@@ -25,6 +25,7 @@ export interface SsbParams {
   loFreqOffset: number; // Delta f = f_LO - fc (-4.0 to +4.0 Hz)
   loPhaseDeg: number; // Delta phi (-180 to +180 deg)
   lpfCutoff: number; // f_cut (1.0 to 40.0 Hz)
+  lpfEnabled?: boolean; // Enable/bypass receiver low-pass filter (defaults to true)
   amModIndex: number; // Reference AM modulation index mu for comparison (0.2 to 1.0)
   seed: number;
 }
@@ -39,6 +40,7 @@ export const DEFAULT_SSB_PARAMS: SsbParams = {
   loFreqOffset: 0.0,
   loPhaseDeg: 0,
   lpfCutoff: 10.0,
+  lpfEnabled: true,
   amModIndex: 0.8,
   seed: 1,
 };
@@ -347,7 +349,10 @@ export function generateSsbSimulation(params: SsbParams): SsbSimulationData {
     productOutput[k] = (activeSsbSignal[k] * lo * 2) / Math.max(0.1, Ac);
   }
 
-  const recoveredMessage = applyLowPassFilter(productOutput, lpfCutoff);
+  const lpfEnabled = params.lpfEnabled !== false;
+  const recoveredMessage = lpfEnabled
+    ? applyLowPassFilter(productOutput, lpfCutoff)
+    : [...productOutput];
 
   // Reconstruction Error Metrics (recovered vs original m(t))
   let sqErrSum = 0;
@@ -479,3 +484,450 @@ export function sampleAtTime(arr: number[], t: number): number {
   const frac = exactIdx - lo;
   return arr[lo] * (1 - frac) + arr[hi] * frac;
 }
+
+/* ============================================================================
+ * Real-Time 5-Stage Oscilloscope & Spectrum Pipeline for Harmonized SSB-SC Lab
+ * ==========================================================================*/
+
+export interface SsbSpectralLine {
+  freq: number;
+  amplitude: number;
+  label?: string;
+  kind: 'usb' | 'lsb' | 'carrier' | 'removed_usb' | 'removed_lsb' | 'baseband' | 'double_freq';
+}
+
+export interface SsbWindowResult {
+  sampleCount: number;
+  mValues: Float64Array;
+  mHilbertValues: Float64Array;
+  cValues: Float64Array;
+  sUsbValues: Float64Array;
+  sLsbValues: Float64Array;
+  sActiveValues: Float64Array;
+  envPosValues: Float64Array;
+  envNegValues: Float64Array;
+  cRxValues: Float64Array;
+  cRxRefValues: Float64Array;
+  vValues: Float64Array;
+  mHatValues: Float64Array;
+  mTargetValues: Float64Array;
+  zeroCrossings: number[];
+  txSpectrum: SsbSpectralLine[];
+  rxPreFilterSpectrum: SsbSpectralLine[];
+  messageBandwidthHz: number;
+  ssbPower: number;
+  dsbPower: number;
+  amPower: number;
+  amEfficiencyPct: number;
+  powerSavingsVsAmPct: number;
+  powerSavingsVsDsbPct: number;
+  rmse: number;
+  correlation: number;
+}
+
+export function evaluateSsbLpfMagnitude(freqHz: number, cutoffHz: number): number {
+  if (cutoffHz <= 0) return 0;
+  const ratio = freqHz / cutoffHz;
+  return 1 / (1 + Math.pow(ratio, 8));
+}
+
+function evaluateMessageAndHilbertAt(
+  shape: MessageShape,
+  Am: number,
+  fm: number,
+  seed: number,
+  t: number
+): { m: number; mHat: number } {
+  const seedOffset = ((seed - 1) * 0.45) % (2 * Math.PI);
+  if (shape === 'single_tone') {
+    const w = 2 * Math.PI * fm * t;
+    return {
+      m: Am * Math.cos(w),
+      mHat: Am * Math.sin(w),
+    };
+  }
+  if (shape === 'two_tone') {
+    const w1 = 2 * Math.PI * fm * t;
+    const w2 = 2 * Math.PI * (2 * fm) * t + seedOffset;
+    return {
+      m: Am * (0.65 * Math.cos(w1) + 0.35 * Math.cos(w2)),
+      mHat: Am * (0.65 * Math.sin(w1) + 0.35 * Math.sin(w2)),
+    };
+  }
+  const f1 = Math.max(0.5, Math.round(fm) * 0.5);
+  const f2 = fm;
+  const f3 = Math.max(fm + 0.5, Math.round(2.5 * fm * 2) / 2);
+  const w1 = 2 * Math.PI * f1 * t + seedOffset * 0.5;
+  const w2 = 2 * Math.PI * f2 * t;
+  const w3 = 2 * Math.PI * f3 * t + seedOffset;
+  return {
+    m: Am * (0.5 * Math.cos(w1) + 0.35 * Math.cos(w2) + 0.25 * Math.sin(w3)),
+    mHat: Am * (0.5 * Math.sin(w1) + 0.35 * Math.sin(w2) - 0.25 * Math.cos(w3)),
+  };
+}
+
+function getSsbMessageHarmonics(
+  shape: MessageShape,
+  Am: number,
+  fm: number
+): Array<{ freq: number; amp: number }> {
+  if (shape === 'single_tone') {
+    return [{ freq: fm, amp: Am }];
+  }
+  if (shape === 'two_tone') {
+    return [
+      { freq: fm, amp: 0.65 * Am },
+      { freq: 2 * fm, amp: 0.35 * Am },
+    ];
+  }
+  const f1 = Math.max(0.5, Math.round(fm) * 0.5);
+  const f2 = fm;
+  const f3 = Math.max(fm + 0.5, Math.round(2.5 * fm * 2) / 2);
+  return [
+    { freq: f1, amp: 0.5 * Am },
+    { freq: f2, amp: 0.35 * Am },
+    { freq: f3, amp: 0.25 * Am },
+  ];
+}
+
+// Scratch buffers for zero-allocation 60fps window simulation
+const WIN_FS = 480;
+const WIN_PAD_SEC = 0.35;
+const WIN_PAD_COUNT = Math.round(WIN_PAD_SEC * WIN_FS);
+let winScratchLen = 0;
+let winM = new Float64Array(0);
+let winMHat = new Float64Array(0);
+let winC = new Float64Array(0);
+let winSUsb = new Float64Array(0);
+let winSLsb = new Float64Array(0);
+let winSActive = new Float64Array(0);
+let winCRx = new Float64Array(0);
+let winCRxRef = new Float64Array(0);
+let winRawV = new Float64Array(0);
+let winFwdV = new Float64Array(0);
+let winBwdV = new Float64Array(0);
+
+function ensureWinScratch(totalCount: number) {
+  if (winScratchLen >= totalCount) return;
+  winScratchLen = totalCount;
+  winM = new Float64Array(totalCount);
+  winMHat = new Float64Array(totalCount);
+  winC = new Float64Array(totalCount);
+  winSUsb = new Float64Array(totalCount);
+  winSLsb = new Float64Array(totalCount);
+  winSActive = new Float64Array(totalCount);
+  winCRx = new Float64Array(totalCount);
+  winCRxRef = new Float64Array(totalCount);
+  winRawV = new Float64Array(totalCount);
+  winFwdV = new Float64Array(totalCount);
+  winBwdV = new Float64Array(totalCount);
+}
+
+function applyWindowZeroPhaseLpf(
+  input: Float64Array,
+  fwd: Float64Array,
+  bwd: Float64Array,
+  n: number,
+  fs: number,
+  cutoffHz: number
+): Float64Array {
+  const clampedCutoff = Math.max(0.25, Math.min(cutoffHz, fs * 0.45));
+  const K = Math.tan((Math.PI * clampedCutoff) / fs);
+  const Q = Math.SQRT1_2;
+  const norm = 1 / (1 + K / Q + K * K);
+  const b0 = K * K * norm;
+  const b1 = 2 * b0;
+  const b2 = b0;
+  const a1 = 2 * (K * K - 1) * norm;
+  const a2 = (1 - K / Q + K * K) * norm;
+
+  let x1 = input[0] ?? 0;
+  let x2 = x1;
+  let y1 = x1;
+  let y2 = x1;
+  for (let i = 0; i < n; i++) {
+    const x0 = input[i];
+    const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    fwd[i] = y0;
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+  }
+
+  x1 = fwd[n - 1] ?? 0;
+  x2 = x1;
+  y1 = x1;
+  y2 = x1;
+  for (let i = n - 1; i >= 0; i--) {
+    const x0 = fwd[i];
+    const y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    bwd[i] = y0;
+    x2 = x1;
+    x1 = x0;
+    y2 = y1;
+    y1 = y0;
+  }
+  return bwd;
+}
+
+export function simulateSsbWindow(
+  params: SsbParams,
+  timeOffset = 0,
+  windowDuration = 1.0,
+  reuseBuffers?: SsbWindowResult
+): SsbWindowResult {
+  const {
+    messageShape,
+    messageAmp: Am,
+    messageFreq: fm,
+    carrierAmp: Ac,
+    carrierFreq: fc,
+    sideband,
+    loFreqOffset,
+    loPhaseDeg,
+    lpfCutoff,
+    amModIndex,
+    seed,
+  } = params;
+  const lpfEnabled = params.lpfEnabled !== false;
+  const thetaRad = (loPhaseDeg * Math.PI) / 180;
+  const loFreq = Math.max(1.0, fc + loFreqOffset);
+
+  const visibleCount = Math.round(windowDuration * WIN_FS) + 1;
+  const totalCount = visibleCount + 2 * WIN_PAD_COUNT;
+  ensureWinScratch(totalCount);
+
+  const dt = 1 / WIN_FS;
+  const twoPiFc = 2 * Math.PI * fc;
+  const twoPiLo = 2 * Math.PI * loFreq;
+  const safeAc = Math.max(0.1, Ac);
+
+  for (let i = 0; i < totalCount; i++) {
+    const t = timeOffset - WIN_PAD_SEC + i * dt;
+    const { m, mHat } = evaluateMessageAndHilbertAt(messageShape, Am, fm, seed, t);
+    const cosC = Math.cos(twoPiFc * t);
+    const sinC = Math.sin(twoPiFc * t);
+    const c = Ac * cosC;
+    const sUsb = (Ac / 2) * (m * cosC - mHat * sinC);
+    const sLsb = (Ac / 2) * (m * cosC + mHat * sinC);
+    const sActive = sideband === 'usb' ? sUsb : sLsb;
+    const cRx = Math.cos(twoPiLo * t + thetaRad);
+    const cRxRef = cosC;
+    const vRaw = (sActive * 2 * cRx * 2) / safeAc;
+
+    winM[i] = m;
+    winMHat[i] = mHat;
+    winC[i] = c;
+    winSUsb[i] = sUsb;
+    winSLsb[i] = sLsb;
+    winSActive[i] = sActive;
+    winCRx[i] = cRx;
+    winCRxRef[i] = cRxRef;
+    winRawV[i] = vRaw;
+  }
+
+  const filteredV = lpfEnabled
+    ? applyWindowZeroPhaseLpf(winRawV, winFwdV, winBwdV, totalCount, WIN_FS, lpfCutoff)
+    : winRawV;
+
+  const canReuse = reuseBuffers && reuseBuffers.sampleCount === visibleCount;
+  const mValues = canReuse ? reuseBuffers.mValues : new Float64Array(visibleCount);
+  const mHilbertValues = canReuse ? reuseBuffers.mHilbertValues : new Float64Array(visibleCount);
+  const cValues = canReuse ? reuseBuffers.cValues : new Float64Array(visibleCount);
+  const sUsbValues = canReuse ? reuseBuffers.sUsbValues : new Float64Array(visibleCount);
+  const sLsbValues = canReuse ? reuseBuffers.sLsbValues : new Float64Array(visibleCount);
+  const sActiveValues = canReuse ? reuseBuffers.sActiveValues : new Float64Array(visibleCount);
+  const envPosValues = canReuse ? reuseBuffers.envPosValues : new Float64Array(visibleCount);
+  const envNegValues = canReuse ? reuseBuffers.envNegValues : new Float64Array(visibleCount);
+  const cRxValues = canReuse ? reuseBuffers.cRxValues : new Float64Array(visibleCount);
+  const cRxRefValues = canReuse ? reuseBuffers.cRxRefValues : new Float64Array(visibleCount);
+  const vValues = canReuse ? reuseBuffers.vValues : new Float64Array(visibleCount);
+  const mHatValues = canReuse ? reuseBuffers.mHatValues : new Float64Array(visibleCount);
+  const mTargetValues = canReuse ? reuseBuffers.mTargetValues : new Float64Array(visibleCount);
+
+  const zeroCrossings: number[] = [];
+  let sumSqErr = 0;
+  let mSum = 0;
+  let rSum = 0;
+  let ssbSqSum = 0;
+  let mSqSum = 0;
+  let mPeak = 1e-6;
+
+  for (let k = 0; k < visibleCount; k++) {
+    const idx = WIN_PAD_COUNT + k;
+    const m = winM[idx];
+    const mH = winMHat[idx];
+    const mHatRec = filteredV[idx];
+    const env = (Ac / 2) * Math.hypot(m, mH);
+    const sAct = winSActive[idx];
+
+    mValues[k] = m;
+    mHilbertValues[k] = mH;
+    cValues[k] = winC[idx];
+    sUsbValues[k] = winSUsb[idx];
+    sLsbValues[k] = winSLsb[idx];
+    sActiveValues[k] = sAct;
+    envPosValues[k] = env;
+    envNegValues[k] = -env;
+    cRxValues[k] = winCRx[idx];
+    cRxRefValues[k] = winCRxRef[idx];
+    vValues[k] = winRawV[idx];
+    mHatValues[k] = mHatRec;
+    mTargetValues[k] = m;
+
+    const err = mHatRec - m;
+    sumSqErr += err * err;
+    mSum += m;
+    rSum += mHatRec;
+    ssbSqSum += sAct * sAct;
+    mSqSum += m * m;
+    if (Math.abs(m) > mPeak) mPeak = Math.abs(m);
+
+    if (k > 0) {
+      const prevM = winM[idx - 1];
+      if ((prevM > 0 && m <= 0) || (prevM < 0 && m >= 0)) {
+        const frac = Math.abs(prevM) / (Math.abs(prevM) + Math.abs(m) + 1e-9);
+        const tCross = timeOffset - WIN_PAD_SEC + (idx - 1 + frac) * dt;
+        zeroCrossings.push(tCross);
+      }
+    }
+  }
+
+  const mMean = mSum / visibleCount;
+  const rMean = rSum / visibleCount;
+  let covSum = 0;
+  let mVar = 0;
+  let rVar = 0;
+  for (let k = 0; k < visibleCount; k++) {
+    const dm = mValues[k] - mMean;
+    const dr = mHatValues[k] - rMean;
+    covSum += dm * dr;
+    mVar += dm * dm;
+    rVar += dr * dr;
+  }
+  const correlation = mVar > 1e-9 && rVar > 1e-9 ? covSum / Math.sqrt(mVar * rVar) : 0;
+
+  // Build exact TX SSB-SC Spectrum |S(f)| (retaining ONLY active sideband, marking suppressed carrier & removed sideband)
+  const harmonics = getSsbMessageHarmonics(messageShape, Am, fm);
+  const txSpectrum: SsbSpectralLine[] = [
+    {
+      freq: fc,
+      amplitude: 0,
+      label: 'fc (Suppressed)',
+      kind: 'carrier',
+    },
+  ];
+
+  for (let idx = 0; idx < harmonics.length; idx++) {
+    const h = harmonics[idx];
+    const sbAmp = (Ac * h.amp) / 2;
+    const fLsb = Math.max(0, fc - h.freq);
+    const fUsb = fc + h.freq;
+
+    if (sideband === 'usb') {
+      txSpectrum.push({
+        freq: fUsb,
+        amplitude: sbAmp,
+        label: idx === 0 ? 'USB' : undefined,
+        kind: 'usb',
+      });
+      if (fc - h.freq >= 0) {
+        txSpectrum.push({
+          freq: fLsb,
+          amplitude: 0,
+          label: idx === 0 ? 'LSB Removed' : undefined,
+          kind: 'removed_lsb',
+        });
+      }
+    } else {
+      if (fc - h.freq >= 0) {
+        txSpectrum.push({
+          freq: fLsb,
+          amplitude: sbAmp,
+          label: idx === 0 ? 'LSB' : undefined,
+          kind: 'lsb',
+        });
+      }
+      txSpectrum.push({
+        freq: fUsb,
+        amplitude: 0,
+        label: idx === 0 ? 'USB Removed' : undefined,
+        kind: 'removed_usb',
+      });
+    }
+  }
+
+  // Build RX Pre-LPF Multiplier Spectrum |V(f)|
+  const rxPreFilterSpectrum: SsbSpectralLine[] = [];
+  for (let idx = 0; idx < harmonics.length; idx++) {
+    const h = harmonics[idx];
+    const amp = h.amp;
+    const shiftedFreq =
+      sideband === 'usb'
+        ? Math.abs(h.freq - loFreqOffset)
+        : Math.abs(h.freq + loFreqOffset);
+    rxPreFilterSpectrum.push({
+      freq: shiftedFreq,
+      amplitude: amp,
+      label: idx === 0 ? 'Baseband' : undefined,
+      kind: 'baseband',
+    });
+
+    const highFreq =
+      sideband === 'usb'
+        ? 2 * fc + loFreqOffset + h.freq
+        : Math.max(0, 2 * fc + loFreqOffset - h.freq);
+    rxPreFilterSpectrum.push({
+      freq: highFreq,
+      amplitude: amp,
+      label: idx === 0 ? (sideband === 'usb' ? '2fc + fm' : '2fc − fm') : undefined,
+      kind: 'double_freq',
+    });
+  }
+
+  const messageBandwidthHz = harmonics[harmonics.length - 1]?.freq ?? fm;
+  const ssbPower = ssbSqSum / visibleCount;
+  const dsbPower = 2 * ssbPower;
+  const msgPower = mSqSum / visibleCount;
+  const Pc = (Ac * Ac) / 2;
+  const amPowerRatio =
+    messageShape === 'single_tone'
+      ? (amModIndex * amModIndex) / 2
+      : amModIndex * amModIndex * (msgPower / (mPeak * mPeak));
+  const amPower = Pc * (1 + amPowerRatio);
+  const amSidebandPower = Pc * amPowerRatio;
+  const amEfficiencyPct = amPower > 0 ? (amSidebandPower / amPower) * 100 : 0;
+  const powerSavingsVsAmPct = amPower > 0 ? Math.max(0, (1 - ssbPower / amPower) * 100) : 0;
+  const powerSavingsVsDsbPct = dsbPower > 0 ? Math.max(0, (1 - ssbPower / dsbPower) * 100) : 0;
+
+  return {
+    sampleCount: visibleCount,
+    mValues,
+    mHilbertValues,
+    cValues,
+    sUsbValues,
+    sLsbValues,
+    sActiveValues,
+    envPosValues,
+    envNegValues,
+    cRxValues,
+    cRxRefValues,
+    vValues,
+    mHatValues,
+    mTargetValues,
+    zeroCrossings,
+    txSpectrum,
+    rxPreFilterSpectrum,
+    messageBandwidthHz,
+    ssbPower,
+    dsbPower,
+    amPower,
+    amEfficiencyPct,
+    powerSavingsVsAmPct,
+    powerSavingsVsDsbPct,
+    rmse: Math.sqrt(sumSqErr / Math.max(1, visibleCount)),
+    correlation,
+  };
+}
+

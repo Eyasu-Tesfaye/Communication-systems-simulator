@@ -1,5 +1,5 @@
 /**
- * Modulation & Demodulation Modules: 2.1 to 2.7
+ * Modulation & Demodulation Modules: 2.1 to 2.6
  */
 
 import { Module2_1_CAM } from './Module2_1_CAM';
@@ -8,7 +8,6 @@ import { Module2_3_SSB } from './Module2_3_SSB';
 import { Module2_4_VSB } from './Module2_4_VSB';
 import { Module2_5_FM } from './Module2_5_FM';
 import { Module2_6_AM_PM } from './Module2_6_AM_PM';
-import { Module2_7_AudioComparison } from './Module2_7_AudioComparison';
 
 export {
   Module2_1_CAM,
@@ -17,7 +16,6 @@ export {
   Module2_4_VSB,
   Module2_5_FM,
   Module2_6_AM_PM,
-  Module2_7_AudioComparison,
 };
 
 export const AM_MODULE_COMPONENTS = {
@@ -40,8 +38,4 @@ export const AM_MODULE_COMPONENTS = {
   'pm': Module2_6_AM_PM,
   '2.6': Module2_6_AM_PM,
   '06': Module2_6_AM_PM,
-  'audio-compare': Module2_7_AudioComparison,
-  'audio-comparison': Module2_7_AudioComparison,
-  '2.7': Module2_7_AudioComparison,
-  '07': Module2_7_AudioComparison,
 };

@@ -403,33 +403,6 @@ export const AM_MODULES: AMSubTopic[] = [
       'Message Waveform & Slope (m(t), fm)',
       '4-Stage Discriminator Recovery'
     ]
-  },
-  {
-    id: 'audio-compare',
-    code: '07',
-    moduleNumber: '2.7',
-    index: '07',
-    filename: 'Module2_7_AudioComparison.tsx',
-    name: 'Audio Demodulation Comparison',
-    shortName: 'Audio Compare',
-    path: '/am/audio-comparison',
-    legacyPaths: ['/audio-comparison', '/am/2.7', '/am/audio-compare', '/demod-compare'],
-    description: 'Interactive A/B audio workbench comparing CAM, DSB-SC, SSB, VSB, FM, and PM demodulation under shared channel noise, carrier offset, and phase error.',
-    tag: '6-Scheme A/B Audio DSP',
-    topics: [
-      'Live Voice, Uploaded Audio & Synthesized Sources Through 6 Real DSP Pipelines',
-      'Shared Channel Impairments: AWGN Noise, Carrier Offset (Δf) & Phase Error (Δθ)',
-      'Side-by-Side Coherent, Envelope & Angle Demodulation Fidelity Comparison'
-    ],
-    formula: '\\hat{m}_{DSB}(t) = m(t)\\cos(2\\pi\\Delta f t + \\Delta\\theta), \\quad \\hat{m}_{FM}(t) = \\frac{1}{2\\pi k_f}\\frac{d}{dt}\\arg\\bigl(z(t)\\bigr)',
-    formulaLabel: 'Coherent vs. Angle Demodulation Comparison',
-    keywords: ['audio', 'comparison', 'demodulation', 'cam', 'dsb-sc', 'ssb', 'vsb', 'fm', 'pm', 'microphone', 'ab test'],
-    parameterHighlights: [
-      'Shared Channel AWGN (σn)',
-      'LO Frequency Offset (Δf)',
-      'LO Phase Error (Δθ)',
-      'Per-Scheme Parameters (μ, fv, Δf_dev, kp)'
-    ]
   }
 ];
 

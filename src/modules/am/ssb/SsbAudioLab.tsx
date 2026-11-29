@@ -1,55 +1,103 @@
 /**
  * SSB-SC Audio Sound Lab (Tab 02)
- * Real Web Audio API synthesis demonstrating:
- * - Original Baseband Audio m(t)
- * - Modulated SSB Signal s_USB(t) / s_LSB(t) using analytic Hilbert shifting (zero carrier tone)
- * - Coherently Demodulated Audio with LO Frequency Offset Δf ("Donald Duck" pitch shift) & Phase θ
+ * Harmonized with Module 2.2 DSB-SC Audio Lab design language while preserving
+ * authentic SSB-SC analytic Hilbert shifting (USB / LSB) and coherent demodulation.
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   AudioLines,
   Play,
+  Pause,
   Square,
   Volume2,
   SlidersHorizontal,
   RotateCcw,
-  CheckCircle2,
+  Lock,
+  Unlock,
   AlertTriangle,
+  Maximize2,
+  Minimize2,
+  Activity,
 } from 'lucide-react';
 import { SidebandMode, computeHilbertTransform } from './ssbMathEngine';
+import { DraggableFullscreenControls } from '../../../components/DraggableFullscreenControls';
+import { useTheme, getCanvasTheme } from '../../../context/ThemeContext';
 
 type AudioSourceMode = 'tone' | 'chord' | 'melody';
 type AudioProbeMode = 'message' | 'ssb' | 'demod';
 
-interface SsbAudioLabProps {
+export interface SsbAudioLabProps {
   sideband: SidebandMode;
   onChangeSideband: (mode: SidebandMode) => void;
   loPhaseDeg: number;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: (next: boolean) => void;
+  onSwitchToOscilloscope?: () => void;
 }
 
 const SAMPLE_RATE = 22050;
-const BUFFER_DURATION = 2.0; // seconds (44100 samples; uses nearest power of 2 for FFT Hilbert)
 const FFT_SIZE = 32768; // ~1.486 s exact power-of-2 coherent buffer
+
+const SOURCE_OPTIONS: Array<{ id: AudioSourceMode; label: string; hint: string }> = [
+  {
+    id: 'chord',
+    label: 'C-Maj Chord',
+    hint: 'C major triad (261.6, 329.6, 392 Hz) — makes USB/LSB shift and Δf inharmonicity unmistakable.',
+  },
+  {
+    id: 'melody',
+    label: 'Melody',
+    hint: 'Stepped 4-note melody — compare clean baseband against frequency-shifted SSB and LO detuning.',
+  },
+  {
+    id: 'tone',
+    label: 'Tone 440Hz',
+    hint: 'Pure 440 Hz chime pulses — observe single spectral peak at fc + 440 Hz (USB) or fc − 440 Hz (LSB).',
+  },
+];
 
 export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
   sideband,
   onChangeSideband,
   loPhaseDeg: initialPhaseDeg,
+  isFullscreen: controlledFullscreen,
+  onToggleFullscreen,
+  onSwitchToOscilloscope,
 }) => {
+  const { isDark } = useTheme();
+  const isDarkRef = useRef<boolean>(isDark);
+  isDarkRef.current = isDark;
+
   const [sourceMode, setSourceMode] = useState<AudioSourceMode>('chord');
   const [probeMode, setProbeMode] = useState<AudioProbeMode>('demod');
-  const [fcAudio, setFcAudio] = useState<number>(1500);
+  const [fcAudio, setFcAudio] = useState<number>(1800);
   const [freqOffsetHz, setFreqOffsetHz] = useState<number>(0);
   const [phaseDeg, setPhaseDeg] = useState<number>(initialPhaseDeg);
-  const [volume, setVolume] = useState<number>(0.5);
+  const [volume, setVolume] = useState<number>(0.55);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isAutoComparing, setIsAutoComparing] = useState<boolean>(false);
+  const [internalFullscreen, setInternalFullscreen] = useState<boolean>(false);
+
+  const isFullscreen = controlledFullscreen !== undefined ? controlledFullscreen : internalFullscreen;
+  const setIsFullscreen = useCallback(
+    (next: boolean) => {
+      if (onToggleFullscreen) onToggleFullscreen(next);
+      else setInternalFullscreen(next);
+    },
+    [onToggleFullscreen]
+  );
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const tdBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const fdBufRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rafRef = useRef<number | null>(null);
 
-  // Synthesize baseband, SSB, and coherently demodulated audio buffer
+  // Synthesize baseband, SSB (USB/LSB), and coherently demodulated audio buffer
   const audioData = useMemo(() => {
     const N = FFT_SIZE;
     const dur = N / SAMPLE_RATE;
@@ -64,7 +112,6 @@ export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
       if (sourceMode === 'tone') {
         base[i] = 0.65 * Math.sin(2 * Math.PI * 440 * t) * (0.4 + 0.6 * env);
       } else if (sourceMode === 'chord') {
-        // C major triad (261.63, 329.63, 392.00 Hz)
         base[i] =
           0.28 *
           (Math.sin(2 * Math.PI * 261.63 * t) +
@@ -72,7 +119,6 @@ export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
             0.75 * Math.sin(2 * Math.PI * 392.0 * t)) *
           (0.35 + 0.65 * env);
       } else {
-        // Stepped 4-note melody over duration
         const step = Math.floor((t / dur) * 4);
         const freqs = [293.66, 329.63, 392.0, 440.0];
         const f = freqs[step % freqs.length];
@@ -96,10 +142,6 @@ export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
           : base[i] * cosC + hilbert[i] * sinC;
       ssb[i] = sVal;
 
-      // Coherent product detector output (baseband difference term)
-      const cosLo = Math.cos(2 * Math.PI * fLo * t + phaseRad);
-      const sinLo = Math.sin(2 * Math.PI * fLo * t + phaseRad);
-      // After LPF, product of SSB with 2*cos(2pi*fLo*t + theta) yields shifted baseband:
       const dF = fLo - fcAudio;
       const cosDf = Math.cos(2 * Math.PI * dF * t + phaseRad);
       const sinDf = Math.sin(2 * Math.PI * dF * t + phaseRad);
@@ -107,8 +149,6 @@ export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
         sideband === 'usb'
           ? base[i] * cosDf + hilbert[i] * sinDf
           : base[i] * cosDf - hilbert[i] * sinDf;
-      void cosLo;
-      void sinLo;
     }
 
     const activeSamples =
@@ -117,7 +157,31 @@ export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
     return { activeSamples, dur };
   }, [sourceMode, probeMode, fcAudio, freqOffsetHz, phaseDeg, sideband]);
 
-  const stopAudio = useCallback(() => {
+  const audioDataRef = useRef(audioData);
+  audioDataRef.current = audioData;
+  const probeModeRef = useRef(probeMode);
+  probeModeRef.current = probeMode;
+  const sidebandRef = useRef(sideband);
+  sidebandRef.current = sideband;
+  const fcAudioRef = useRef(fcAudio);
+  fcAudioRef.current = fcAudio;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+
+  // Auto Compare 1 -> 2 -> 3 walkthrough
+  useEffect(() => {
+    if (!isAutoComparing) return;
+    const stages: AudioProbeMode[] = ['message', 'ssb', 'demod'];
+    const id = window.setInterval(() => {
+      setProbeMode((prev) => {
+        const idx = stages.indexOf(prev);
+        return stages[(idx + 1) % stages.length];
+      });
+    }, 3200);
+    return () => window.clearInterval(id);
+  }, [isAutoComparing]);
+
+  const stopSourceOnly = useCallback(() => {
     if (sourceNodeRef.current) {
       try {
         sourceNodeRef.current.stop();
@@ -127,15 +191,19 @@ export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
       }
       sourceNodeRef.current = null;
     }
-    setIsPlaying(false);
   }, []);
 
+  const stopAudio = useCallback(() => {
+    stopSourceOnly();
+    setIsPlaying(false);
+    setIsAutoComparing(false);
+  }, [stopSourceOnly]);
+
   const startAudio = useCallback(() => {
-    stopAudio();
+    stopSourceOnly();
     const AudioCtx =
       window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!audioCtxRef.current) {
       audioCtxRef.current = new AudioCtx();
     }
@@ -144,36 +212,50 @@ export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
       void ctx.resume();
     }
 
-    const buffer = ctx.createBuffer(1, audioData.activeSamples.length, SAMPLE_RATE);
+    if (!analyserRef.current) {
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.72;
+      analyserRef.current = analyser;
+      tdBufRef.current = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
+      fdBufRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    }
+
+    if (!gainNodeRef.current) {
+      const gain = ctx.createGain();
+      gain.gain.value = volume;
+      gain.connect(analyserRef.current);
+      analyserRef.current.connect(ctx.destination);
+      gainNodeRef.current = gain;
+    } else {
+      gainNodeRef.current.gain.value = volume;
+    }
+
+    const samples = audioData.activeSamples;
+    const buffer = ctx.createBuffer(1, samples.length, SAMPLE_RATE);
     const channel = buffer.getChannelData(0);
-    for (let i = 0; i < audioData.activeSamples.length; i++) {
-      channel[i] = Math.max(-0.95, Math.min(0.95, audioData.activeSamples[i]));
+    for (let i = 0; i < samples.length; i++) {
+      channel[i] = Math.max(-0.95, Math.min(0.95, samples[i]));
     }
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.loop = true;
-
-    const gain = ctx.createGain();
-    gain.gain.value = volume;
-
-    src.connect(gain);
-    gain.connect(ctx.destination);
+    src.connect(gainNodeRef.current);
     src.start();
 
     sourceNodeRef.current = src;
-    gainNodeRef.current = gain;
     setIsPlaying(true);
-  }, [audioData, stopAudio, volume]);
+  }, [audioData, stopSourceOnly, volume]);
 
-  // Update live volume
+  // Live volume update
   useEffect(() => {
     if (gainNodeRef.current) {
       gainNodeRef.current.gain.value = volume;
     }
   }, [volume]);
 
-  // Restart loop seamlessly when parameters change while playing
+  // Restart buffer seamlessly when parameters change while playing
   useEffect(() => {
     if (isPlaying) {
       startAudio();
@@ -184,277 +266,941 @@ export const SsbAudioLab: React.FC<SsbAudioLabProps> = ({
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      stopAudio();
+      stopSourceOnly();
       if (audioCtxRef.current) {
         void audioCtxRef.current.close();
         audioCtxRef.current = null;
       }
     };
-  }, [stopAudio]);
+  }, [stopSourceOnly]);
 
-  // Preview polyline of active audio waveform (first 400 samples ~ 18 ms)
-  const previewPath = useMemo(() => {
-    const count = 320;
-    const w = 680;
-    const h = 110;
-    const cy = h / 2;
-    let d = '';
-    for (let i = 0; i < count; i++) {
-      const x = ((i / (count - 1)) * w).toFixed(1);
-      const y = (cy - audioData.activeSamples[i] * (h * 0.42)).toFixed(1);
-      d += i === 0 ? `M ${x} ${y}` : ` L ${x} ${y}`;
+  // Paint High-DPI Dual-Panel Audio Waveform + Live FFT Spectrum Canvas
+  const paintCanvas = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (w === 0 || h === 0) return;
+
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
-    return d;
-  }, [audioData]);
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const dark = isDarkRef.current;
+    const ct = getCanvasTheme(dark);
+    const skyColor = dark ? '#38BDF8' : '#0284C7';
+    const playing = isPlayingRef.current;
+    const activeProbe = probeModeRef.current;
+    const activeSideband = sidebandRef.current;
+    const activeFc = fcAudioRef.current;
+
+    const stageColor =
+      activeProbe === 'message'
+        ? skyColor
+        : activeProbe === 'ssb'
+        ? ct.terracotta
+        : ct.emerald;
+
+    const padL = 48;
+    const padR = 14;
+    const padT = 22;
+    const gapY = 30;
+    const padB = 22;
+    const plotW = Math.max(80, w - padL - padR);
+    const panelH = Math.max(85, (h - padT - padB - gapY) / 2);
+
+    // --- TOP PANEL: Time-Domain Audio Waveform ---
+    const waveTop = padT;
+    const waveMidY = waveTop + panelH / 2;
+
+    ctx.fillStyle = ct.surface;
+    ctx.fillRect(padL, waveTop, plotW, panelH);
+    ctx.strokeStyle = ct.gridMajor;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padL, waveTop, plotW, panelH);
+
+    ctx.strokeStyle = ct.gridMinor;
+    ctx.setLineDash([3, 3]);
+    for (let i = 1; i < 6; i++) {
+      const x = padL + (i / 6) * plotW;
+      ctx.beginPath();
+      ctx.moveTo(x, waveTop);
+      ctx.lineTo(x, waveTop + panelH);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = ct.gridMajor;
+    ctx.beginPath();
+    ctx.moveTo(padL, waveMidY);
+    ctx.lineTo(padL + plotW, waveMidY);
+    ctx.stroke();
+
+    ctx.fillStyle = ct.ink;
+    ctx.font = 'bold 10px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(
+      playing
+        ? 'LIVE AUDIO OSCILLOSCOPE — Real-Time Acoustic Output'
+        : 'AUDIO WAVEFORM PREVIEW — Press Play Audio to Audition',
+      padL,
+      waveTop - 7
+    );
+
+    ctx.fillStyle = ct.axisMuted;
+    ctx.font = '9.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('+1.0', padL - 5, waveTop + 10);
+    ctx.fillText('0.0', padL - 5, waveMidY + 3);
+    ctx.fillText('-1.0', padL - 5, waveTop + panelH - 3);
+
+    // Draw live analyser buffer if playing, else preview slice of synthesized buffer
+    let tdSource: ArrayLike<number>;
+    let tdCount: number;
+    if (playing && analyserRef.current && tdBufRef.current) {
+      analyserRef.current.getFloatTimeDomainData(tdBufRef.current);
+      tdSource = tdBufRef.current;
+      tdCount = Math.min(1024, tdBufRef.current.length);
+    } else {
+      tdSource = audioDataRef.current.activeSamples;
+      tdCount = Math.min(600, tdSource.length);
+    }
+
+    if (tdCount > 1) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, waveTop, plotW, panelH);
+      ctx.clip();
+
+      ctx.strokeStyle = stageColor;
+      ctx.lineWidth = 1.85;
+      ctx.beginPath();
+      const yScale = panelH * 0.44;
+      const stride = tdCount > 800 ? 2 : 1;
+      for (let i = 0; i < tdCount; i += stride) {
+        const x = padL + (i / (tdCount - 1)) * plotW;
+        const y = waveMidY - tdSource[i] * yScale;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // --- BOTTOM PANEL: Live Audio FFT Spectrum (0 Hz to 4500 Hz) ---
+    const specTop = waveTop + panelH + gapY;
+    const specBaseY = specTop + panelH;
+    const maxDisplayHz = 4500;
+
+    ctx.fillStyle = ct.surface;
+    ctx.fillRect(padL, specTop, plotW, panelH);
+    ctx.strokeStyle = ct.gridMajor;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padL, specTop, plotW, panelH);
+
+    ctx.fillStyle = ct.ink;
+    ctx.font = 'bold 10px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(
+      `LIVE AUDIO SPECTRUM (0 – 4.5 kHz) · ${activeSideband.toUpperCase()} Mode · fc=${activeFc}Hz (Suppressed)`,
+      padL,
+      specTop - 7
+    );
+
+    const freqToX = (hz: number) => padL + Math.min(1, Math.max(0, hz / maxDisplayHz)) * plotW;
+
+    // Highlight active sideband passband region around fc when probing SSB
+    if (activeProbe === 'ssb') {
+      const bandStart = activeSideband === 'usb' ? activeFc : Math.max(0, activeFc - 800);
+      const bandEnd = activeSideband === 'usb' ? Math.min(maxDisplayHz, activeFc + 800) : activeFc;
+      const x1 = freqToX(bandStart);
+      const x2 = freqToX(bandEnd);
+      ctx.fillStyle = dark ? 'rgba(226, 115, 74, 0.11)' : 'rgba(200, 90, 50, 0.08)';
+      ctx.fillRect(x1, specTop, Math.max(4, x2 - x1), panelH);
+      ctx.fillStyle = ct.terracotta;
+      ctx.font = 'bold 9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${activeSideband.toUpperCase()} Band`, (x1 + x2) / 2, specTop + 12);
+    }
+
+    // Carrier marker fc (suppressed reference)
+    const fcX = freqToX(activeFc);
+    ctx.strokeStyle = dark ? 'rgba(226, 115, 74, 0.5)' : 'rgba(200, 90, 50, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(fcX, specTop);
+    ctx.lineTo(fcX, specBaseY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = ct.terracotta;
+    ctx.font = 'bold 8.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`fc=${activeFc} (0V)`, fcX, specTop + 22);
+
+    // Live FFT bars
+    if (playing && analyserRef.current && fdBufRef.current && audioCtxRef.current) {
+      analyserRef.current.getByteFrequencyData(fdBufRef.current);
+      const fd = fdBufRef.current;
+      const nyquist = audioCtxRef.current.sampleRate / 2;
+      const maxBin = Math.min(fd.length - 1, Math.floor((maxDisplayHz / nyquist) * fd.length));
+
+      ctx.fillStyle = stageColor;
+      const barCount = 110;
+      const barW = Math.max(1.5, plotW / barCount - 1);
+      for (let b = 0; b < barCount; b++) {
+        const binStart = Math.floor((b / barCount) * maxBin);
+        const binEnd = Math.max(binStart + 1, Math.floor(((b + 1) / barCount) * maxBin));
+        let peak = 0;
+        for (let k = binStart; k < binEnd; k++) {
+          if (fd[k] > peak) peak = fd[k];
+        }
+        const barH = (peak / 255) * (panelH - 6);
+        const x = padL + (b / barCount) * plotW;
+        ctx.fillRect(x, specBaseY - barH, barW, barH);
+      }
+    } else {
+      ctx.fillStyle = ct.axisMuted;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('Press Play Audio to inspect live FFT spectrum', padL + plotW / 2, specTop + panelH / 2 + 4);
+    }
+
+    // X-axis frequency ticks
+    ctx.fillStyle = ct.inkMuted;
+    ctx.font = '9.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    for (let hz = 0; hz <= maxDisplayHz; hz += 500) {
+      const x = freqToX(hz);
+      ctx.fillText(hz === 0 ? '0 Hz' : hz >= 1000 ? `${(hz / 1000).toFixed(1)}k` : `${hz}`, x, h - 5);
+    }
+
+    ctx.fillStyle = ct.axisMuted;
+    ctx.textAlign = 'right';
+    ctx.fillText('dB', padL - 5, specTop + 10);
+    ctx.fillText('0', padL - 5, specBaseY + 3);
+
+    ctx.restore();
+  }, []);
+
+  // 60fps Canvas Loop while Audio is Playing
+  useEffect(() => {
+    if (isPlaying) {
+      const loop = () => {
+        paintCanvas();
+        rafRef.current = requestAnimationFrame(loop);
+      };
+      rafRef.current = requestAnimationFrame(loop);
+    } else {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      paintCanvas();
+    }
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, [isPlaying, paintCanvas, audioData, probeMode, sideband, fcAudio]);
+
+  // Esc exits fullscreen
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen, setIsFullscreen]);
+
+  // ResizeObserver + theme repaint
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    paintCanvas();
+    const obs = new ResizeObserver(() => paintCanvas());
+    obs.observe(canvas);
+    return () => obs.disconnect();
+  }, [paintCanvas, isFullscreen, isDark]);
+
+  const handlePlayPause = () => {
+    if (isPlaying) {
+      stopSourceOnly();
+      setIsPlaying(false);
+      setIsAutoComparing(false);
+    } else {
+      startAudio();
+    }
+  };
+
+  const handleToggleAutoCompare = () => {
+    if (isAutoComparing) {
+      setIsAutoComparing(false);
+      return;
+    }
+    setProbeMode('message');
+    setIsAutoComparing(true);
+    if (!isPlaying) {
+      startAudio();
+    }
+  };
+
+  const handleResetAudio = () => {
+    setIsAutoComparing(false);
+    setFcAudio(1800);
+    setFreqOffsetHz(0);
+    setPhaseDeg(0);
+  };
 
   const isAudioSynced = Math.abs(freqOffsetHz) < 1 && Math.abs(phaseDeg) < 2;
 
-  return (
-    <div className="space-y-4">
-      {/* Audio Workbench Header Card */}
-      <div className="bg-white rounded-xl border border-[#E6E4DD] p-4 sm:p-5 shadow-2xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#E6E4DD]">
-          <div className="flex items-center gap-2">
-            <AudioLines className="w-4 h-4 text-[#C85A32]" />
-            <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-[#1A1917]">
-              SSB-SC AUDIO SOUND LAB
-            </h2>
-          </div>
+  const acousticStatusText =
+    probeMode === 'message'
+      ? 'BEFORE MODULATION m(t) — Clean original baseband audio'
+      : probeMode === 'ssb'
+      ? `MODULATED SSB-${sideband.toUpperCase()} s(t) @ ${fcAudio}Hz — Single sideband only (carrier suppressed)`
+      : isAudioSynced
+      ? 'AFTER DEMODULATION m̂(t) — Coherent Lock (Δf = 0Hz, θ = 0°): clean original audio restored!'
+      : Math.abs(freqOffsetHz) >= 1
+      ? `AFTER DEMODULATION m̂(t) — LO Detune Δf = ${freqOffsetHz > 0 ? '+' : ''}${freqOffsetHz}Hz ("Donald Duck" pitch shift)`
+      : `AFTER DEMODULATION m̂(t) — Phase Shift θ = ${phaseDeg}° mixes Hilbert m̂(t) without nulling`;
 
-          <div className="flex items-center gap-2 text-xs font-mono">
-            {probeMode === 'demod' && (
-              <span
-                className={`inline-flex items-center gap-1 font-bold ${
-                  isAudioSynced ? 'text-[#059669]' : 'text-[#C85A32]'
-                }`}
-              >
-                {isAudioSynced ? (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                ) : (
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {isAudioSynced
-                    ? 'Synchronized'
-                    : `Offset Δf=${freqOffsetHz}Hz, θ=${phaseDeg}°`}
-                </span>
-              </span>
-            )}
-          </div>
+  const renderAudioCanvasCard = (fullscreenMode: boolean) => (
+    <div
+      className={`bg-white rounded-lg border border-[#E6E4DD] p-3 sm:p-4 shadow-xs flex flex-col gap-2.5 ${
+        fullscreenMode ? 'flex-1 min-h-0' : ''
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E6E4DD] shrink-0">
+        <div className="flex items-center gap-2 text-[11px] font-mono font-bold text-[#1A1917]">
+          {probeMode === 'demod' && isAudioSynced ? (
+            <Lock className="w-3.5 h-3.5 text-[#059669]" />
+          ) : probeMode === 'demod' && !isAudioSynced ? (
+            <AlertTriangle className="w-3.5 h-3.5 text-[#C85A32]" />
+          ) : (
+            <Unlock className="w-3.5 h-3.5 text-[#D97706]" />
+          )}
+          <span>{acousticStatusText}</span>
         </div>
 
-        {/* Audio Playback & Probe Stage Bar */}
-        <div className="bg-[#FAF9F6] border border-[#E6E4DD] rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+        <span className="text-[11px] font-mono text-[#75736E] tabular-nums">
+          Mode: <strong className="text-[#C85A32]">{sideband.toUpperCase()}</strong>
+        </span>
+      </div>
+
+      <div
+        className={`relative w-full bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden ${
+          fullscreenMode ? 'flex-1 min-h-0' : 'h-[350px] sm:h-[390px]'
+        }`}
+      >
+        <canvas
+          ref={canvasRef}
+          className="absolute inset-0 w-full h-full block"
+          aria-label="Live SSB-SC audio waveform and FFT frequency spectrum"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#75736E] shrink-0">
+        <span>
+          Stage:{' '}
+          <strong className="text-[#1A1917]">
+            {probeMode === 'message'
+              ? '1. Before Modulation m(t)'
+              : probeMode === 'ssb'
+              ? `2. Modulated SSB-${sideband.toUpperCase()} s(t) @ ${fcAudio}Hz`
+              : '3. After Demodulation m̂(t) (Coherent)'}
+          </strong>
+        </span>
+        <span className="tabular-nums">
+          Sideband={sideband.toUpperCase()} · θ={phaseDeg}° · Δf={freqOffsetHz > 0 ? `+${freqOffsetHz}` : freqOffsetHz}Hz
+        </span>
+      </div>
+    </div>
+  );
+
+  if (isFullscreen) {
+    return (
+      <div className="fixed inset-0 z-50 bg-[#FAF9F6] flex flex-col p-4 sm:p-5 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E6E4DD] shrink-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <AudioLines className="w-4 h-4 text-[#C85A32]" />
+              <span className="text-sm font-bold text-[#1A1917]">Module 2.3: SSB-SC Audio Lab</span>
+            </div>
+
+            {onSwitchToOscilloscope && (
+              <div className="inline-flex items-center bg-[#EFECE5] border border-[#E6E4DD] rounded p-0.5 gap-0.5 text-[11px] font-mono">
+                <button
+                  type="button"
+                  onClick={onSwitchToOscilloscope}
+                  className="px-2 py-1 rounded font-semibold text-[#585651] hover:text-[#1A1917] flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Activity className="w-3 h-3 text-[#C85A32]" />
+                  <span>01 Signal</span>
+                </button>
+                <button
+                  type="button"
+                  className="px-2 py-1 rounded font-semibold bg-white text-[#1A1917] border border-[#E6E4DD] shadow-2xs flex items-center gap-1 cursor-default"
+                >
+                  <AudioLines className="w-3 h-3 text-[#C85A32]" />
+                  <span>02 Audio</span>
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center flex-wrap gap-1 bg-white p-0.5 rounded border border-[#E6E4DD] text-[11px] font-mono shadow-2xs">
+              {(
+                [
+                  { id: 'message', label: '1. Before m(t)', activeCls: 'bg-[#0284C7] text-white' },
+                  { id: 'ssb', label: `2. SSB-${sideband.toUpperCase()} s(t)`, activeCls: 'bg-[#C85A32] text-white' },
+                  { id: 'demod', label: '3. After m̂(t)', activeCls: 'bg-[#059669] text-white' },
+                ] as Array<{ id: AudioProbeMode; label: string; activeCls: string }>
+              ).map((probe) => (
+                <button
+                  key={probe.id}
+                  type="button"
+                  onClick={() => {
+                    setIsAutoComparing(false);
+                    setProbeMode(probe.id);
+                  }}
+                  className={`px-2 py-1 rounded font-semibold cursor-pointer transition-colors ${
+                    probeMode === probe.id ? probe.activeCls : 'text-[#585651] hover:text-[#1A1917]'
+                  }`}
+                >
+                  {probe.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={handleToggleAutoCompare}
+                className={`px-2 py-1 rounded font-semibold cursor-pointer transition-colors ${
+                  isAutoComparing ? 'bg-[#1A1917] text-white' : 'text-[#C85A32] hover:bg-[#FBF4F0]'
+                }`}
+              >
+                {isAutoComparing ? 'Stop 1→2→3' : 'Auto 1→2→3'}
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={isPlaying ? stopAudio : startAudio}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-mono font-bold transition-colors cursor-pointer ${
+              onClick={handlePlayPause}
+              className={`px-3 py-1 rounded text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-2xs ${
                 isPlaying
-                  ? 'bg-[#1A1917] text-white'
-                  : 'bg-[#C85A32] hover:bg-[#B54E28] text-white'
+                  ? 'bg-[#C85A32] text-white hover:bg-[#B24E29]'
+                  : 'bg-white border border-[#E6E4DD] text-[#1A1917] hover:bg-[#FAF9F6]'
               }`}
             >
-              {isPlaying ? (
-                <>
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                  <span>Stop Audio</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Play Audio</span>
-                </>
-              )}
+              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span>{isPlaying ? 'Pause' : 'Play'}</span>
             </button>
 
-            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-white border border-[#E6E4DD] rounded-lg">
+            <button
+              type="button"
+              onClick={stopAudio}
+              className="p-1.5 bg-white border border-[#E6E4DD] rounded text-[#585651] hover:text-[#1A1917] cursor-pointer shadow-2xs"
+              title="Stop audio"
+              aria-label="Stop audio"
+            >
+              <Square className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetAudio}
+              className="px-2.5 py-1 bg-white border border-[#E6E4DD] rounded text-xs font-mono text-[#585651] hover:text-[#C85A32] cursor-pointer shadow-2xs flex items-center gap-1"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+
+            <div className="flex items-center gap-1.5 bg-white border border-[#E6E4DD] rounded px-2 py-1 shadow-2xs">
               <Volume2 className="w-3.5 h-3.5 text-[#585651]" />
               <input
                 type="range"
-                aria-label="Audio output volume"
-                min={0}
-                max={1}
-                step={0.05}
+                min="0"
+                max="1"
+                step="0.02"
                 value={volume}
                 onChange={(e) => setVolume(parseFloat(e.target.value))}
-                className="w-20 accent-[#0284C7] cursor-pointer"
+                className="w-14 accent-[#1A1917] cursor-pointer"
+                aria-label="Master audio volume"
               />
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { id: 'message', label: '01. Baseband m(t)' },
-                { id: 'ssb', label: `02. SSB ${sideband.toUpperCase()} s(t)` },
-                { id: 'demod', label: '03. Recovered m̂(t)' },
-              ] as { id: AudioProbeMode; label: string }[]
-            ).map((stage) => (
-              <button
-                key={stage.id}
-                type="button"
-                onClick={() => setProbeMode(stage.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold border transition-colors cursor-pointer ${
-                  probeMode === stage.id
-                    ? 'bg-[#1A1917] text-white border-[#1A1917]'
-                    : 'bg-white text-[#585651] border-[#E6E4DD] hover:text-[#1A1917]'
-                }`}
-              >
-                {stage.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(false)}
+              className="px-3 py-1 bg-[#1A1917] text-white rounded text-xs font-semibold hover:bg-[#2C2A26] flex items-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Exit Fullscreen</span>
+            </button>
           </div>
         </div>
 
-        {/* Audio Waveform Snapshot */}
-        <div className="bg-white rounded-lg border border-[#E6E4DD] p-3">
-          <svg
-            viewBox="0 0 680 110"
-            className="w-full h-[110px] select-none"
-            role="img"
-            aria-label="Audio signal waveform snapshot"
-          >
-            <line
-              x1="0"
-              y1="55"
-              x2="680"
-              y2="55"
-              stroke="#E6E4DD"
-              strokeWidth="1"
-              strokeDasharray="3 3"
-            />
-            <path
-              d={previewPath}
-              fill="none"
-              stroke="#0284C7"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
-      </div>
-
-      {/* Audio Parameters Card */}
-      <div className="bg-white rounded-xl border border-[#E6E4DD] p-4 sm:p-5 shadow-2xs space-y-4">
-        <div className="flex items-center justify-between pb-2.5 border-b border-[#E6E4DD]">
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="w-4 h-4 text-[#C85A32]" />
-            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-[#1A1917]">
-              AUDIO SYNTHESIS CONTROLS
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setFcAudio(1500);
-              setFreqOffsetHz(0);
-              setPhaseDeg(0);
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] text-[11px] font-mono font-semibold text-[#585651] hover:text-[#1A1917] cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Reset</span>
-          </button>
+        <div className="flex-1 min-h-0 my-3 overflow-hidden flex flex-col">
+          {renderAudioCanvasCard(true)}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <div className="text-[11px] font-mono font-bold uppercase text-[#75736E]">
-              Audio Source
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'tone', label: 'Tone 440Hz' },
-                  { id: 'chord', label: 'C-Maj Chord' },
-                  { id: 'melody', label: 'Melody' },
-                ] as { id: AudioSourceMode; label: string }[]
-              ).map((src) => (
+        <DraggableFullscreenControls
+          variant="docked"
+          className="bg-white border border-[#E6E4DD] rounded-lg px-3.5 py-2.5 shadow-md"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5">
+              {SOURCE_OPTIONS.map((src) => (
                 <button
                   key={src.id}
                   type="button"
                   onClick={() => setSourceMode(src.id)}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-mono font-semibold border cursor-pointer ${
+                  className={`px-2 py-1 rounded text-[11px] font-mono border cursor-pointer transition-colors ${
                     sourceMode === src.id
-                      ? 'bg-[#1A1917] text-white border-[#1A1917]'
-                      : 'bg-[#FAF9F6] text-[#585651] border-[#E6E4DD]'
+                      ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                      : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
                   }`}
                 >
                   {src.label}
                 </button>
               ))}
             </div>
+
+            <div className="flex items-center gap-1">
+              {(['usb', 'lsb'] as SidebandMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => onChangeSideband(mode)}
+                  className={`px-2.5 py-1 rounded border text-[11px] font-mono font-semibold cursor-pointer ${
+                    sideband === mode
+                      ? 'bg-[#1A1917] text-white border-[#1A1917]'
+                      : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+                  }`}
+                >
+                  {mode.toUpperCase()}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-mono font-bold text-[#D97706] whitespace-nowrap">
+                  θ: {phaseDeg}°
+                </span>
+                <input
+                  type="range"
+                  min="-180"
+                  max="180"
+                  step="5"
+                  value={phaseDeg}
+                  onChange={(e) => {
+                    setIsAutoComparing(false);
+                    setProbeMode('demod');
+                    setPhaseDeg(parseInt(e.target.value, 10));
+                  }}
+                  className="w-24 accent-[#D97706] cursor-pointer"
+                  aria-label="Audio LO phase error"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-mono font-bold text-[#C85A32] whitespace-nowrap">
+                  Δf: {freqOffsetHz > 0 ? `+${freqOffsetHz}` : freqOffsetHz}Hz
+                </span>
+                <input
+                  type="range"
+                  min="-250"
+                  max="250"
+                  step="10"
+                  value={freqOffsetHz}
+                  onChange={(e) => {
+                    setIsAutoComparing(false);
+                    setProbeMode('demod');
+                    setFreqOffsetHz(parseInt(e.target.value, 10));
+                  }}
+                  className="w-24 accent-[#C85A32] cursor-pointer"
+                  aria-label="Audio LO frequency offset"
+                />
+              </div>
+            </div>
+          </div>
+        </DraggableFullscreenControls>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* LEFT PANEL: Live Audio Monitor, Stage Probe Bar & Waveform/FFT Canvas */}
+      <div className="lg:col-span-8 flex flex-col gap-3">
+        <div className="bg-white rounded-lg border border-[#E6E4DD] px-3.5 py-2.5 shadow-xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AudioLines className="w-4 h-4 text-[#C85A32]" />
+              <span className="text-xs font-bold tracking-tight text-[#1A1917] uppercase font-mono">
+                SSB-SC Acoustic Sound Lab
+              </span>
+              <span className="text-[11px] font-mono text-[#75736E] hidden sm:inline">
+                {SOURCE_OPTIONS.find((s) => s.id === sourceMode)?.label} · {sideband.toUpperCase()}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePlayPause}
+                className={`px-3 py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  isPlaying
+                    ? 'bg-[#C85A32] text-white hover:bg-[#B24E29]'
+                    : 'bg-[#1A1917] text-white hover:bg-[#2C2A26]'
+                }`}
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{isPlaying ? 'Pause Audio' : 'Play Audio'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={stopAudio}
+                className="px-2.5 py-1.5 bg-[#FAF9F6] border border-[#E6E4DD] rounded text-xs font-medium text-[#585651] hover:text-[#1A1917] flex items-center gap-1 cursor-pointer"
+                title="Stop audio"
+              >
+                <Square className="w-3 h-3" />
+                <span>Stop</span>
+              </button>
+
+              <div className="flex items-center gap-1.5 bg-[#FAF9F6] border border-[#E6E4DD] rounded px-2 py-1">
+                <Volume2 className="w-3.5 h-3.5 text-[#585651]" />
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.02"
+                  value={volume}
+                  onChange={(e) => setVolume(parseFloat(e.target.value))}
+                  className="w-16 accent-[#1A1917] cursor-pointer"
+                  aria-label="Master audio volume"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(true)}
+                className="p-1.5 bg-[#FAF9F6] border border-[#E6E4DD] rounded text-[#585651] hover:text-[#1A1917] cursor-pointer"
+                title="Fullscreen Audio Sound Lab"
+                aria-label="Fullscreen Audio Sound Lab"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="space-y-2">
-            <div className="text-[11px] font-mono font-bold uppercase text-[#75736E]">
-              Sideband Mode
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F0EFEA] text-[11px] font-mono">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] uppercase tracking-wider text-[#75736E] font-semibold mr-0.5">
+                Hear Stage:
+              </span>
+              {(
+                [
+                  { id: 'message', label: '1. Before Mod m(t)', activeCls: 'bg-[#0284C7] text-white border-[#0284C7]' },
+                  { id: 'ssb', label: `2. SSB-${sideband.toUpperCase()} s(t)`, activeCls: 'bg-[#C85A32] text-white border-[#C85A32]' },
+                  { id: 'demod', label: '3. After Demod m̂(t)', activeCls: 'bg-[#059669] text-white border-[#059669]' },
+                ] as Array<{ id: AudioProbeMode; label: string; activeCls: string }>
+              ).map((probe) => (
+                <button
+                  key={probe.id}
+                  type="button"
+                  onClick={() => {
+                    setIsAutoComparing(false);
+                    setProbeMode(probe.id);
+                  }}
+                  className={`px-2.5 py-1 rounded border font-semibold transition-colors cursor-pointer ${
+                    probeMode === probe.id
+                      ? probe.activeCls
+                      : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                  }`}
+                >
+                  {probe.label}
+                </button>
+              ))}
             </div>
+
+            <button
+              type="button"
+              onClick={handleToggleAutoCompare}
+              className={`px-2.5 py-1 rounded border font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                isAutoComparing
+                  ? 'bg-[#1A1917] text-white border-[#1A1917]'
+                  : 'bg-[#FBF4F0] border-[#C85A32]/35 text-[#C85A32] hover:bg-[#C85A32] hover:text-white'
+              }`}
+              title="Play & automatically cycle Before -> Modulated -> After every 3.2s"
+            >
+              {isAutoComparing ? 'Stop 1→2→3 Tour' : 'Compare 1→2→3'}
+            </button>
+          </div>
+        </div>
+
+        {renderAudioCanvasCard(false)}
+      </div>
+
+      {/* RIGHT SIDEBAR: Sound Source, Sideband Selection & Receiver Parameters */}
+      <div className="lg:col-span-4 lg:sticky lg:top-4 space-y-3">
+        <div className="bg-white rounded-lg border border-[#E6E4DD] p-3.5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between pb-2 border-b border-[#E6E4DD]">
+            <span className="text-xs font-mono uppercase tracking-wider text-[#1A1917] font-bold flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#C85A32]" />
+              <span>Audio Lab Controls</span>
+            </span>
+            <button
+              type="button"
+              onClick={handleResetAudio}
+              className="text-[11px] font-mono text-[#75736E] hover:text-[#C85A32] transition-colors flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          </div>
+
+          {/* Sideband Selection */}
+          <div>
+            <label className="block text-[10px] font-mono uppercase tracking-wider text-[#75736E] font-semibold mb-1.5">
+              Sideband Mode (USB vs LSB)
+            </label>
             <div className="grid grid-cols-2 gap-1.5">
               {(['usb', 'lsb'] as SidebandMode[]).map((mode) => (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => onChangeSideband(mode)}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-mono font-semibold border cursor-pointer ${
+                  className={`py-1.5 px-2 rounded text-[11px] font-mono border transition-colors cursor-pointer ${
                     sideband === mode
-                      ? 'bg-[#1A1917] text-white border-[#1A1917]'
-                      : 'bg-[#FAF9F6] text-[#585651] border-[#E6E4DD]'
+                      ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                      : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
                   }`}
                 >
-                  {mode === 'usb' ? 'USB (Upper)' : 'LSB (Lower)'}
+                  {mode === 'usb' ? 'USB (fc + fm)' : 'LSB (fc − fm)'}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-mono">
-              <span className="text-[#585651]">Audio Carrier (f_c)</span>
-              <span className="font-bold text-[#0284C7] tabular-nums">
-                {fcAudio} Hz
-              </span>
+          {/* Input Audio Source */}
+          <div className="pt-2.5 border-t border-[#E6E4DD]">
+            <label className="block text-[10px] font-mono uppercase tracking-wider text-[#75736E] font-semibold mb-1.5">
+              Input Audio Source m(t)
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {SOURCE_OPTIONS.map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  onClick={() => setSourceMode(src.id)}
+                  className={`py-1.5 px-1 rounded text-[11px] font-mono border transition-colors cursor-pointer truncate ${
+                    sourceMode === src.id
+                      ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                      : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                  }`}
+                >
+                  {src.label}
+                </button>
+              ))}
             </div>
-            <input
-              type="range"
-              aria-label="Audio carrier frequency"
-              min={1000}
-              max={2400}
-              step={100}
-              value={fcAudio}
-              onChange={(e) => setFcAudio(parseInt(e.target.value, 10))}
-              className="w-full accent-[#0284C7] cursor-pointer"
-            />
-            <div className="flex justify-between text-[10px] font-mono text-[#8A8882]">
-              <span>1000 Hz</span>
-              <span>2400 Hz</span>
+            <p className="mt-1.5 text-[11px] leading-snug text-[#585651]">
+              {SOURCE_OPTIONS.find((s) => s.id === sourceMode)?.hint}
+            </p>
+          </div>
+
+          {/* Quick Sound Tests */}
+          <div className="pt-2.5 border-t border-[#E6E4DD]">
+            <label className="block text-[10px] font-mono uppercase tracking-wider text-[#75736E] font-semibold mb-1.5">
+              Quick Sound Tests
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAutoComparing(false);
+                  setProbeMode('demod');
+                  setFreqOffsetHz(0);
+                  setPhaseDeg(0);
+                }}
+                className={`px-2 py-1.5 rounded border text-[11px] font-semibold text-left transition-colors cursor-pointer truncate ${
+                  probeMode === 'demod' && isAudioSynced
+                    ? 'bg-[#FBF4F0] border-[#C85A32] text-[#C85A32]'
+                    : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                }`}
+              >
+                01. Coherent Lock
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAutoComparing(false);
+                  setProbeMode('demod');
+                  setFreqOffsetHz(0);
+                  setPhaseDeg(90);
+                }}
+                className={`px-2 py-1.5 rounded border text-[11px] font-semibold text-left transition-colors cursor-pointer truncate ${
+                  probeMode === 'demod' && freqOffsetHz === 0 && phaseDeg === 90
+                    ? 'bg-[#FBF4F0] border-[#C85A32] text-[#C85A32]'
+                    : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                }`}
+              >
+                02. 90° Hilbert Shift
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAutoComparing(false);
+                  setProbeMode('demod');
+                  setFreqOffsetHz(85);
+                  setPhaseDeg(0);
+                }}
+                className={`px-2 py-1.5 rounded border text-[11px] font-semibold text-left transition-colors cursor-pointer truncate ${
+                  probeMode === 'demod' && freqOffsetHz === 85
+                    ? 'bg-[#FBF4F0] border-[#C85A32] text-[#C85A32]'
+                    : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                }`}
+              >
+                03. +85Hz Pitch Shift
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAutoComparing(false);
+                  setProbeMode('demod');
+                  setFreqOffsetHz(-85);
+                  setPhaseDeg(0);
+                }}
+                className={`px-2 py-1.5 rounded border text-[11px] font-semibold text-left transition-colors cursor-pointer truncate ${
+                  probeMode === 'demod' && freqOffsetHz === -85
+                    ? 'bg-[#FBF4F0] border-[#C85A32] text-[#C85A32]'
+                    : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                }`}
+              >
+                04. −85Hz Pitch Shift
+              </button>
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-mono">
-              <span className="text-[#585651]">LO Detune (Δf)</span>
-              <span className="font-bold text-[#0284C7] tabular-nums">
-                {freqOffsetHz >= 0 ? '+' : ''}
-                {freqOffsetHz} Hz
-              </span>
+          {/* Synchronization & Carrier Sliders */}
+          <div className="pt-2.5 border-t border-[#E6E4DD] space-y-2.5">
+            <div>
+              <div className="flex items-center justify-between text-[11px] mb-0.5">
+                <label htmlFor="ssb-audio-theta" className="text-[#585651] font-medium">
+                  LO Phase Error (θ)
+                </label>
+                <span className="font-mono font-bold text-[#D97706] tabular-nums">
+                  {phaseDeg > 0 ? `+${phaseDeg}` : phaseDeg}°
+                </span>
+              </div>
+              <input
+                id="ssb-audio-theta"
+                type="range"
+                min="-180"
+                max="180"
+                step="5"
+                value={phaseDeg}
+                onChange={(e) => {
+                  setIsAutoComparing(false);
+                  setProbeMode('demod');
+                  setPhaseDeg(parseInt(e.target.value, 10));
+                }}
+                className="w-full accent-[#D97706] cursor-pointer"
+              />
+              <div className="mt-1 flex gap-1">
+                {[0, 45, 90, 180].map((deg) => (
+                  <button
+                    key={deg}
+                    type="button"
+                    onClick={() => {
+                      setIsAutoComparing(false);
+                      setProbeMode('demod');
+                      setPhaseDeg(deg);
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer ${
+                      phaseDeg === deg
+                        ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+                    }`}
+                  >
+                    {deg === 0 ? '0° Lock' : deg === 90 ? '90° Hilbert' : `${deg}°`}
+                  </button>
+                ))}
+              </div>
             </div>
-            <input
-              type="range"
-              aria-label="Audio LO frequency offset"
-              min={-250}
-              max={250}
-              step={10}
-              value={freqOffsetHz}
-              onChange={(e) => setFreqOffsetHz(parseInt(e.target.value, 10))}
-              className="w-full accent-[#0284C7] cursor-pointer"
-            />
-            <div className="flex justify-between text-[10px] font-mono text-[#8A8882]">
-              <span>−250 Hz</span>
-              <span>0 Hz (Lock)</span>
-              <span>+250 Hz</span>
+
+            <div>
+              <div className="flex items-center justify-between text-[11px] mb-0.5">
+                <label htmlFor="ssb-audio-df" className="text-[#585651] font-medium">
+                  LO Freq Offset (Δf)
+                </label>
+                <span className="font-mono font-bold text-[#C85A32] tabular-nums">
+                  {freqOffsetHz > 0 ? `+${freqOffsetHz}` : freqOffsetHz} Hz
+                </span>
+              </div>
+              <input
+                id="ssb-audio-df"
+                type="range"
+                min="-250"
+                max="250"
+                step="10"
+                value={freqOffsetHz}
+                onChange={(e) => {
+                  setIsAutoComparing(false);
+                  setProbeMode('demod');
+                  setFreqOffsetHz(parseInt(e.target.value, 10));
+                }}
+                className="w-full accent-[#C85A32] cursor-pointer"
+              />
+              <div className="mt-1 flex gap-1">
+                {[0, 40, 85, -85].map((df) => (
+                  <button
+                    key={df}
+                    type="button"
+                    onClick={() => {
+                      setIsAutoComparing(false);
+                      setProbeMode('demod');
+                      setFreqOffsetHz(df);
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer ${
+                      freqOffsetHz === df
+                        ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+                    }`}
+                  >
+                    {df === 0 ? '0 Hz' : `${df > 0 ? '+' : ''}${df} Hz`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-[11px] mb-0.5">
+                <label htmlFor="ssb-audio-fc" className="text-[#585651] font-medium">
+                  Audible Carrier (f_c)
+                </label>
+                <span className="font-mono font-bold text-[#1A1917] tabular-nums">{fcAudio} Hz</span>
+              </div>
+              <input
+                id="ssb-audio-fc"
+                type="range"
+                min="1000"
+                max="2400"
+                step="100"
+                value={fcAudio}
+                onChange={(e) => setFcAudio(parseInt(e.target.value, 10))}
+                className="w-full accent-[#1A1917] cursor-pointer"
+              />
             </div>
           </div>
         </div>
