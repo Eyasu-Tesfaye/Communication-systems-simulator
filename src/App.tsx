@@ -28,7 +28,7 @@ import Module5_Correlation from './modules/Module5_Correlation.jsx';
 import Module6_EulerSignals from './modules/Module6_EulerSignals.jsx';
 import Module7_Probability from './modules/Module7_Probability.jsx';
 
-// Modulation/Demodulation Modules (2.1 – 2.6):
+// Modulation/Demodulation Modules (2.1 – 2.7):
 import {
   Module2_1_CAM,
   Module2_2_DSBSC,
@@ -36,6 +36,7 @@ import {
   Module2_4_VSB,
   Module2_5_FM,
   Module2_6_AM_PM,
+  Module2_7_AudioComparison,
 } from './modules/am';
 
 export default function App() {
@@ -291,6 +292,16 @@ export default function App() {
       case '06':
         return (
           <Module2_6_AM_PM
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleAmNavigate}
+          />
+        );
+      case 'audio-compare':
+      case 'audio-comparison':
+      case '2.7':
+      case '07':
+        return (
+          <Module2_7_AudioComparison
             onNavigateHome={handleNavigateHome}
             onNavigateModule={handleAmNavigate}
           />

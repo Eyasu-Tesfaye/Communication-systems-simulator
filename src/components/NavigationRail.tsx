@@ -214,7 +214,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                     ? 'bg-[#FBF4F0] text-[#C85A32] border border-[#C85A32]/40 shadow-2xs'
                     : 'text-[#75736E] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
                 }`}
-                title="Modulation/Demodulation (01–06)"
+                title="Modulation/Demodulation (01–07)"
                 aria-label="Modulation/Demodulation"
               >
                 <Radio className="w-4 h-4" />
@@ -414,7 +414,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                   </span>
                 </div>
                 <span className="text-[9px] font-mono text-[#A8A69E] shrink-0 ml-1">
-                  01–06
+                  01–07
                 </span>
               </button>
             )}
@@ -697,7 +697,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
               {/* Module List in Drawer */}
               <div className="mt-4 pt-1">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E] mb-2 px-1">
-                  {activeChapter === 'signals' ? 'Signals & Processes (01–07)' : 'Modulation/Demodulation (01–06)'}
+                  {activeChapter === 'signals' ? 'Signals & Processes (01–07)' : 'Modulation/Demodulation (01–07)'}
                 </div>
 
                 <nav className="flex flex-col gap-1" aria-label="Mobile Module Items">

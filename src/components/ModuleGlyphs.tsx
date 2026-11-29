@@ -150,6 +150,20 @@ export const ModuleGlyph: React.FC<GlyphProps> = ({ id, className = 'w-5 h-5', a
         </svg>
       );
 
+    case 'audio-compare':
+    case 'audio-comparison':
+      // Audio Demodulation Comparison: dual compared waveforms
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M3 8v8" />
+          <path d="M7 5v14" />
+          <path d="M11 9v6" />
+          <path d="M15 4v16" />
+          <path d="M19 7v10" />
+          <path d="M22 10v4" />
+        </svg>
+      );
+
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">

@@ -801,12 +801,12 @@ export const Module2_1_CAM: React.FC<Module2_1_CAMProps> = ({
 
             <div className="flex items-center gap-2">
               <button
-                onClick={() => onNavigateModule('/am/pm')}
+                onClick={() => onNavigateModule('/am/audio-comparison')}
                 className="px-3 py-1.5 border border-[#E6E4DD] hover:bg-[#FAF9F6] text-xs font-medium text-[#585651] hover:text-[#1A1917] rounded-md transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                title="Previous: Phase Modulation and Demodulation"
+                title="Previous: Audio Demodulation Comparison"
               >
                 <ArrowLeft className="w-3 h-3" />
-                <span>PM (2.6)</span>
+                <span>Audio (2.7)</span>
               </button>
               <button
                 onClick={() => onNavigateModule('/am/dsb-sc')}
