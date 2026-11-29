@@ -27,6 +27,7 @@ import {
   evaluateTransformTimeSignal,
   evaluateTransformSpectrum,
 } from './fourierMath';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 
 interface FourierTransformVisualizerProps {
   isFullscreen?: boolean;
@@ -47,6 +48,7 @@ export const FourierTransformVisualizer: React.FC<FourierTransformVisualizerProp
   onSpeedChange,
   resetTrigger,
 }) => {
+  const { isDark } = useTheme();
   // Elementary signal selection: unit_step, ramp, impulse, cosine, sine, rect_gate
   const [signalType, setSignalType] = useState<TransformSignalType>('unit_step');
 
@@ -305,8 +307,10 @@ export const FourierTransformVisualizer: React.FC<FourierTransformVisualizerProp
     const maxF = 5.0;
     const maxMagDisplay = 1.4;
 
+    const ct = getCanvasTheme(isDark);
+
     // Grid guide lines
-    ctx.strokeStyle = '#F4F2EC';
+    ctx.strokeStyle = ct.gridMinor;
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
 
@@ -328,7 +332,7 @@ export const FourierTransformVisualizer: React.FC<FourierTransformVisualizerProp
     ctx.setLineDash([]);
 
     // Axes
-    ctx.strokeStyle = '#8A8882';
+    ctx.strokeStyle = ct.axisMuted;
     ctx.lineWidth = 1.25;
 
     // Horizontal axis (f = 0 to 5)
@@ -345,7 +349,7 @@ export const FourierTransformVisualizer: React.FC<FourierTransformVisualizerProp
 
     // Ticks & Labels
     ctx.font = '600 9px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#8A8882';
+    ctx.fillStyle = ct.inkMuted;
     ctx.textAlign = 'right';
     ctx.fillText('1.0', padL - 6, padT + innerH - (1.0 / maxMagDisplay) * innerH + 3);
     ctx.fillText('0.0', padL - 6, padT + innerH + 3);
@@ -356,7 +360,7 @@ export const FourierTransformVisualizer: React.FC<FourierTransformVisualizerProp
       ctx.fillText(`${f}Hz`, x, padT + innerH + 16);
     }
 
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     ctx.font = '700 10px "JetBrains Mono", monospace';
     ctx.fillText('f', padL + innerW + 16, padT + innerH + 3);
     ctx.fillText('|X(f)|', padL - 6, padT - 8);
@@ -526,7 +530,7 @@ export const FourierTransformVisualizer: React.FC<FourierTransformVisualizerProp
         const nullX = padL + (nullF / maxF) * innerW;
         ctx.beginPath();
         ctx.arc(nullX, padT + innerH, 3, 0, 2 * Math.PI);
-        ctx.fillStyle = '#1A1917';
+        ctx.fillStyle = ct.ink;
         ctx.fill();
         ctx.font = '600 8px "JetBrains Mono", monospace';
         ctx.fillText(`1/τ = ${nullF.toFixed(1)}Hz`, nullX, padT + innerH - 7);
@@ -541,7 +545,7 @@ export const FourierTransformVisualizer: React.FC<FourierTransformVisualizerProp
     ctx.beginPath();
     ctx.moveTo(probeX, padT);
     ctx.lineTo(probeX, padT + innerH);
-    ctx.strokeStyle = '#1A1917';
+    ctx.strokeStyle = ct.ink;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([3, 2]);
     ctx.stroke();
@@ -555,19 +559,19 @@ export const FourierTransformVisualizer: React.FC<FourierTransformVisualizerProp
 
     ctx.beginPath();
     ctx.arc(probeX, probeY, 3.5, 0, 2 * Math.PI);
-    ctx.fillStyle = '#C85A32';
+    ctx.fillStyle = ct.terracotta;
     ctx.fill();
-    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeStyle = ct.halo;
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
     // Probe readout badge
     ctx.textAlign = 'left';
     ctx.font = '700 9px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     const tagX = Math.min(width - 120, Math.max(padL + 4, probeX - 35));
     ctx.fillText(`Probe: ${fProbe.toFixed(2)} Hz`, tagX, padT + 8);
-  }, [signalType, paramValue, fProbe, probeMag, isFullscreen]);
+  }, [isDark, signalType, paramValue, fProbe, probeMag, isFullscreen]);
 
   useEffect(() => {
     drawSpectrum();

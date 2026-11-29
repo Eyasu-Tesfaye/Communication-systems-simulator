@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { X, Keyboard, Eye, Cpu } from 'lucide-react';
+import { X, Keyboard, Eye, Cpu, Sun, Moon } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -14,6 +15,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   showSubtleGrid,
   onToggleGrid,
 }) => {
+  const { isDark, toggleTheme } = useTheme();
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen) {
@@ -58,28 +60,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Eye className="w-3.5 h-3.5 text-[#585651]" />
               <span>Canvas Display</span>
             </div>
-            <div className="flex items-center justify-between p-3 rounded-md bg-[#FAF9F6] border border-[#E6E4DD]">
-              <div>
-                <span className="text-sm font-medium text-[#1A1917] block">Engineering Grid Background</span>
-                <span className="text-xs text-[#75736E] block mt-0.5">
-                  Displays a fine 24px hairline coordinate grid across the workspace.
-                </span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={showSubtleGrid}
-                onClick={onToggleGrid}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#C85A32] ${
-                  showSubtleGrid ? 'bg-[#C85A32]' : 'bg-[#DCD9D0]'
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
-                    showSubtleGrid ? 'translate-x-5' : 'translate-x-0'
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between p-3 rounded-md bg-[#FAF9F6] border border-[#E6E4DD]">
+                <div>
+                  <span className="text-sm font-medium text-[#1A1917] flex items-center gap-1.5">
+                    {isDark ? <Moon className="w-3.5 h-3.5 text-[#C85A32]" /> : <Sun className="w-3.5 h-3.5 text-[#C85A32]" />}
+                    <span>Dark Mode</span>
+                  </span>
+                  <span className="text-xs text-[#75736E] block mt-0.5">
+                    Switches the workspace, plots, and controls between light and dark themes.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isDark}
+                  onClick={toggleTheme}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#C85A32] ${
+                    isDark ? 'bg-[#C85A32]' : 'bg-[#DCD9D0]'
                   }`}
-                />
-              </button>
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                      isDark ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between p-3 rounded-md bg-[#FAF9F6] border border-[#E6E4DD]">
+                <div>
+                  <span className="text-sm font-medium text-[#1A1917] block">Engineering Grid Background</span>
+                  <span className="text-xs text-[#75736E] block mt-0.5">
+                    Displays a fine 24px hairline coordinate grid across the workspace.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showSubtleGrid}
+                  onClick={onToggleGrid}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#C85A32] ${
+                    showSubtleGrid ? 'bg-[#C85A32]' : 'bg-[#DCD9D0]'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                      showSubtleGrid ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           </div>
 

@@ -27,6 +27,7 @@ import {
   decodeUploadedAudioFile,
 } from './dsbscAudioEngine';
 import { DraggableFullscreenControls } from '../../components/DraggableFullscreenControls';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 
 const DEFAULT_AUDIO_PARAMS: DsbScAudioParams = {
   sourceType: 'melody',
@@ -84,6 +85,9 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
   onToggleFullscreen,
   onSwitchToOscilloscope,
 }) => {
+  const { isDark } = useTheme();
+  const isDarkRef = useRef<boolean>(isDark);
+  isDarkRef.current = isDark;
   const [params, setParams] = useState<DsbScAudioParams>(DEFAULT_AUDIO_PARAMS);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isAutoComparing, setIsAutoComparing] = useState<boolean>(false);
@@ -208,6 +212,10 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
     const micTelemetry = recording ? engine.readMicTelemetry() : null;
     const telemetry = engine.readLiveTelemetry();
     const activeParams = paramsRef.current;
+    const dark = isDarkRef.current;
+    const ct = getCanvasTheme(dark);
+    const skyColor = dark ? '#38BDF8' : '#0284C7';
+    const violetColor = dark ? '#A78BFA' : '#7C3AED';
 
     const padL = 48;
     const padR = 14;
@@ -221,14 +229,14 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
     const waveTop = padT;
     const waveMidY = waveTop + panelH / 2;
 
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = ct.surface;
     ctx.fillRect(padL, waveTop, plotW, panelH);
-    ctx.strokeStyle = '#E6E4DD';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.lineWidth = 1;
     ctx.strokeRect(padL, waveTop, plotW, panelH);
 
     // Gridlines
-    ctx.strokeStyle = '#F0EFEA';
+    ctx.strokeStyle = ct.gridMinor;
     ctx.setLineDash([3, 3]);
     for (let i = 1; i < 6; i++) {
       const x = padL + (i / 6) * plotW;
@@ -240,24 +248,24 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
     ctx.setLineDash([]);
 
     // 0V center baseline
-    ctx.strokeStyle = '#D5D2C9';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.beginPath();
     ctx.moveTo(padL, waveMidY);
     ctx.lineTo(padL + plotW, waveMidY);
     ctx.stroke();
 
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     ctx.font = 'bold 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     const stageColor = recording
-      ? '#DC2626'
+      ? ct.red
       : activeParams.probeStage === 'original'
-      ? '#0284C7'
+      ? skyColor
       : activeParams.probeStage === 'dsbsc'
-      ? '#C85A32'
+      ? ct.terracotta
       : activeParams.probeStage === 'envelope'
-      ? '#DC2626'
-      : '#059669';
+      ? ct.red
+      : ct.emerald;
 
     ctx.fillText(
       recording
@@ -269,7 +277,7 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
       waveTop - 7
     );
 
-    ctx.fillStyle = '#8A8882';
+    ctx.fillStyle = ct.axisMuted;
     ctx.font = '9.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
     ctx.fillText('+1.0', padL - 5, waveTop + 10);
@@ -304,13 +312,13 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
     const specBaseY = specTop + panelH;
     const maxDisplayHz = 7000;
 
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = ct.surface;
     ctx.fillRect(padL, specTop, plotW, panelH);
-    ctx.strokeStyle = '#E6E4DD';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.lineWidth = 1;
     ctx.strokeRect(padL, specTop, plotW, panelH);
 
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     ctx.font = 'bold 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     ctx.fillText(
@@ -329,10 +337,10 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
       (activeParams.probeStage === 'coherent' || activeParams.probeStage === 'envelope')
     ) {
       const cutX = freqToX(activeParams.lpfCutoffHz);
-      ctx.fillStyle = 'rgba(5, 150, 105, 0.08)';
+      ctx.fillStyle = dark ? 'rgba(52, 211, 153, 0.11)' : 'rgba(5, 150, 105, 0.08)';
       ctx.fillRect(padL, specTop, Math.max(0, cutX - padL), panelH);
 
-      ctx.strokeStyle = '#059669';
+      ctx.strokeStyle = ct.emerald;
       ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -341,14 +349,14 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = '#059669';
+      ctx.fillStyle = ct.emerald;
       ctx.font = 'bold 9px "JetBrains Mono", monospace';
       ctx.fillText(`LPF ${activeParams.lpfCutoffHz}Hz`, Math.min(cutX + 4, padL + plotW - 68), specTop + 12);
     }
 
     // Carrier marker fc & 2fc reference guides
     const fcX = freqToX(activeParams.fcAudio);
-    ctx.strokeStyle = 'rgba(200, 90, 50, 0.45)';
+    ctx.strokeStyle = dark ? 'rgba(226, 115, 74, 0.5)' : 'rgba(200, 90, 50, 0.45)';
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
@@ -356,7 +364,7 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
     ctx.lineTo(fcX, specBaseY);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#C85A32';
+    ctx.fillStyle = ct.terracotta;
     ctx.font = 'bold 8.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`fc=${activeParams.fcAudio}`, fcX, specTop + 11);
@@ -364,7 +372,7 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
     const twoFc = 2 * activeParams.fcAudio;
     if (twoFc <= maxDisplayHz) {
       const twoFcX = freqToX(twoFc);
-      ctx.strokeStyle = 'rgba(124, 58, 237, 0.45)';
+      ctx.strokeStyle = dark ? 'rgba(167, 139, 250, 0.5)' : 'rgba(124, 58, 237, 0.45)';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -372,7 +380,7 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
       ctx.lineTo(twoFcX, specBaseY);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#7C3AED';
+      ctx.fillStyle = violetColor;
       ctx.fillText(`2fc=${twoFc}`, twoFcX - 10, specTop + 11);
     }
 
@@ -397,14 +405,14 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
         ctx.fillRect(x, specBaseY - barH, barW, barH);
       }
     } else {
-      ctx.fillStyle = '#8A8882';
+      ctx.fillStyle = ct.axisMuted;
       ctx.font = '10px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.fillText('Press Play Audio to inspect live FFT spectrum', padL + plotW / 2, specTop + panelH / 2 + 4);
     }
 
     // X-axis frequency ticks
-    ctx.fillStyle = '#75736E';
+    ctx.fillStyle = ct.inkMuted;
     ctx.font = '9.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     for (let hz = 0; hz <= maxDisplayHz; hz += 1000) {
@@ -412,7 +420,7 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
       ctx.fillText(hz === 0 ? '0 Hz' : `${hz / 1000}k`, x, h - 5);
     }
 
-    ctx.fillStyle = '#8A8882';
+    ctx.fillStyle = ct.axisMuted;
     ctx.textAlign = 'right';
     ctx.fillText('dB', padL - 5, specTop + 10);
     ctx.fillText('0', padL - 5, specBaseY + 3);
@@ -454,7 +462,7 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isFullscreen, setIsFullscreen]);
 
-  // Resize listener for canvas (re-attaches cleanly on normal <-> fullscreen switch)
+  // Resize listener & theme listener for canvas (re-attaches cleanly on normal <-> fullscreen switch)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -462,7 +470,7 @@ export const DsbScAudioLab: React.FC<DsbScAudioLabProps> = ({
     const obs = new ResizeObserver(() => paintCanvas());
     obs.observe(canvas);
     return () => obs.disconnect();
-  }, [paintCanvas, isFullscreen]);
+  }, [paintCanvas, isFullscreen, isDark]);
 
   const selectProbeStage = (stage: AudioProbeStage) => {
     setIsAutoComparing(false);

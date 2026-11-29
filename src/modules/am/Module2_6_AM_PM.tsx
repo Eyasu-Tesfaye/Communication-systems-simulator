@@ -22,6 +22,7 @@ import {
 import { AM_MODULES, AMSubTopic } from '../../data/modules';
 import { ModuleGlyph } from '../../components/ModuleGlyphs';
 import { MathView } from '../../components/MathView';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 
 // ============================================================================
 // 1. DSP ENGINE: PM MODULATION & 4-STAGE DISCRIMINATOR DEMODULATION
@@ -407,6 +408,7 @@ const WaveformCanvas: React.FC<{
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [localHoverIdx, setLocalHoverIdx] = useState<number | null>(null);
   const [width, setWidth] = useState<number>(600);
+  const { isDark } = useTheme();
 
   const activeHoverIdx = hoverIndex !== undefined ? hoverIndex : localHoverIdx;
 
@@ -464,10 +466,11 @@ const WaveformCanvas: React.FC<{
     const padBottom = 22;
     const plotW = Math.max(40, width - padLeft - padRight);
     const plotH = Math.max(40, height - padTop - padBottom);
+    const ct = getCanvasTheme(isDark);
 
-    ctx.fillStyle = '#FAF9F6';
+    ctx.fillStyle = ct.bg;
     ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = ct.surface;
     ctx.fillRect(padLeft, padTop, plotW, plotH);
 
     const [yMin, yMax] = computedBounds;
@@ -485,13 +488,13 @@ const WaveformCanvas: React.FC<{
       const frac = i / yTicks;
       const yVal = yMax - frac * (yMax - yMin);
       const py = Math.round(padTop + frac * plotH) + 0.5;
-      ctx.strokeStyle = '#F0EEE6';
+      ctx.strokeStyle = ct.gridMinor;
       ctx.beginPath();
       ctx.moveTo(padLeft, py);
       ctx.lineTo(padLeft + plotW, py);
       ctx.stroke();
 
-      ctx.fillStyle = '#75736E';
+      ctx.fillStyle = ct.inkMuted;
       ctx.textAlign = 'right';
       const formatted =
         Math.abs(yVal) >= 100
@@ -504,7 +507,7 @@ const WaveformCanvas: React.FC<{
 
     if (yMin < 0 && yMax > 0) {
       const yZero = Math.round(yToPx(0)) + 0.5;
-      ctx.strokeStyle = '#D1CFCE';
+      ctx.strokeStyle = ct.gridMajor;
       ctx.beginPath();
       ctx.moveTo(padLeft, yZero);
       ctx.lineTo(padLeft + plotW, yZero);
@@ -517,13 +520,13 @@ const WaveformCanvas: React.FC<{
       const frac = i / xTicks;
       const tVal = tMin + frac * (tMax - tMin);
       const px = Math.round(padLeft + frac * plotW) + 0.5;
-      ctx.strokeStyle = '#F0EEE6';
+      ctx.strokeStyle = ct.gridMinor;
       ctx.beginPath();
       ctx.moveTo(px, padTop);
       ctx.lineTo(px, padTop + plotH);
       ctx.stroke();
 
-      ctx.fillStyle = '#75736E';
+      ctx.fillStyle = ct.inkMuted;
       ctx.textAlign = i === 0 ? 'left' : i === xTicks ? 'right' : 'center';
       ctx.fillText(`${tVal.toFixed(2)}s`, px, padTop + plotH + 5);
     }
@@ -588,7 +591,7 @@ const WaveformCanvas: React.FC<{
 
     if (activeHoverIdx !== null && activeHoverIdx >= 0 && activeHoverIdx < N) {
       const hx = xToPx(t[activeHoverIdx]);
-      ctx.strokeStyle = 'rgba(26, 25, 23, 0.32)';
+      ctx.strokeStyle = isDark ? 'rgba(243, 241, 234, 0.35)' : 'rgba(26, 25, 23, 0.32)';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -605,17 +608,17 @@ const WaveformCanvas: React.FC<{
         ctx.beginPath();
         ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
+        ctx.strokeStyle = ct.halo;
         ctx.lineWidth = 1.5;
         ctx.stroke();
       }
     }
 
     ctx.restore();
-    ctx.strokeStyle = '#E6E4DD';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.lineWidth = 1;
     ctx.strokeRect(padLeft + 0.5, padTop + 0.5, plotW - 1, plotH - 1);
-  }, [width, height, t, traces, computedBounds, referenceLines, activeHoverIdx]);
+  }, [width, height, t, traces, computedBounds, referenceLines, activeHoverIdx, isDark]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -694,6 +697,7 @@ const RotatingPhasorCard: React.FC<{ params: PMParams }> = ({ params }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [phasorPhase, setPhasorPhase] = useState(0.25);
   const [autoSpin, setAutoSpin] = useState(true);
+  const { isDark } = useTheme();
 
   useEffect(() => {
     if (!autoSpin) return;
@@ -724,14 +728,15 @@ const RotatingPhasorCard: React.FC<{ params: PMParams }> = ({ params }) => {
     canvas.style.height = `${h}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#FAF9F6';
+    const ct = getCanvasTheme(isDark);
+    ctx.fillStyle = ct.bg;
     ctx.fillRect(0, 0, w, h);
 
     const cx = w * 0.5;
     const cy = h * 0.54;
     const radius = Math.min(68, 34 + params.Ac * 12);
 
-    ctx.strokeStyle = '#D1CFCE';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(cx - radius - 16, cy);
@@ -740,7 +745,7 @@ const RotatingPhasorCard: React.FC<{ params: PMParams }> = ({ params }) => {
     ctx.lineTo(cx, cy + radius + 16);
     ctx.stroke();
 
-    ctx.strokeStyle = '#D9D7CE';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -755,7 +760,7 @@ const RotatingPhasorCard: React.FC<{ params: PMParams }> = ({ params }) => {
     const refX = cx + radius * Math.cos(-carrierTheta);
     const refY = cy + radius * Math.sin(-carrierTheta);
 
-    ctx.strokeStyle = '#78716C';
+    ctx.strokeStyle = ct.axisMuted;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
@@ -765,7 +770,7 @@ const RotatingPhasorCard: React.FC<{ params: PMParams }> = ({ params }) => {
     ctx.setLineDash([]);
 
     if (Math.abs(deltaTheta) > 0.02) {
-      ctx.strokeStyle = deltaTheta >= 0 ? '#0891B2' : '#D97706';
+      ctx.strokeStyle = deltaTheta >= 0 ? (isDark ? '#22D3EE' : '#0891B2') : ct.amber;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(cx, cy, radius * 0.48, -carrierTheta, -totalTheta, deltaTheta > 0);
@@ -775,25 +780,25 @@ const RotatingPhasorCard: React.FC<{ params: PMParams }> = ({ params }) => {
     const pmX = cx + radius * Math.cos(-totalTheta);
     const pmY = cy + radius * Math.sin(-totalTheta);
 
-    ctx.strokeStyle = '#C85A32';
+    ctx.strokeStyle = ct.terracotta;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(pmX, pmY);
     ctx.stroke();
 
-    ctx.fillStyle = '#C85A32';
+    ctx.fillStyle = ct.terracotta;
     ctx.beginPath();
     ctx.arc(pmX, pmY, 4.2, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'left';
     ctx.fillText(`|s|=Ac=${params.Ac.toFixed(1)}V`, 8, 14);
-    ctx.fillStyle = deltaTheta >= 0 ? '#0891B2' : '#D97706';
+    ctx.fillStyle = deltaTheta >= 0 ? (isDark ? '#22D3EE' : '#0891B2') : ct.amber;
     ctx.fillText(`Δθ=${deltaTheta >= 0 ? '+' : ''}${deltaTheta.toFixed(2)} rad`, 8, 28);
-  }, [phasorPhase, params.Ac, params.Am, params.kp]);
+  }, [phasorPhase, params.Ac, params.Am, params.kp, isDark]);
 
   return (
     <div className="rounded-lg border border-[#E6E4DD] bg-white p-4 flex flex-col sm:flex-row items-center gap-4 shadow-xs">

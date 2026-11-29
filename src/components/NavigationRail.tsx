@@ -10,9 +10,12 @@ import {
   ChevronRight,
   Radio,
   Activity,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { MODULES, AM_MODULES } from '../data/modules';
 import { ModuleGlyph } from './ModuleGlyphs';
+import { useTheme } from '../context/ThemeContext';
 
 interface NavigationRailProps {
   currentSection?: string;
@@ -46,6 +49,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   const isWorkspace =
     isWorkspaceHub ?? (currentSection === 'workspace' || currentSection === 'modules');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const { isDark, toggleTheme } = useTheme();
 
   // Mutually exclusive section collapse/expand states (auto-collapse inactive section)
   const [isSignalsOpen, setIsSignalsOpen] = useState(activeChapter === 'signals');
@@ -512,36 +516,72 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           </nav>
         </div>
 
-        {/* Bottom Section: Preferences / Settings */}
+        {/* Bottom Section: Theme Toggle + Preferences / Settings */}
         <div className="pt-2 border-t border-[#E6E4DD] flex flex-col gap-1">
           {isCollapsed ? (
-            /* Collapsed: Pure Settings Icon with Tooltip */
-            <div className="relative group w-full flex justify-center">
+            <>
+              <div className="relative group w-full flex justify-center">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="flex items-center justify-center w-10 h-10 rounded-md text-[#65635E] hover:text-[#1A1917] hover:bg-[#FAF9F6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C85A32] cursor-pointer"
+                  aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                >
+                  {isDark ? <Sun className="w-4 h-4 text-[#E2734A]" /> : <Moon className="w-4 h-4" />}
+                </button>
+                <div
+                  role="tooltip"
+                  className="pointer-events-none absolute left-full ml-3 top-1/2 -translate-y-1/2 px-2.5 py-1 bg-[#1A1917] text-white text-xs font-medium rounded shadow-sm opacity-0 group-hover:opacity-100 transition-opacity duration-150 whitespace-nowrap z-50"
+                >
+                  {isDark ? 'Light Mode' : 'Dark Mode'}
+                </div>
+              </div>
+
+              {/* Collapsed: Pure Settings Icon with Tooltip */}
+              <div className="relative group w-full flex justify-center">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="flex items-center justify-center w-10 h-10 rounded-md text-[#65635E] hover:text-[#1A1917] hover:bg-[#FAF9F6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C85A32] cursor-pointer"
+                  aria-label="Workspace Preferences"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+                <div
+                  role="tooltip"
+                  className="pointer-events-none absolute left-full ml-3 top-1/2 -translate-y-1/2 px-2.5 py-1 bg-[#1A1917] text-white text-xs font-medium rounded shadow-sm opacity-0 group-hover:opacity-100 transition-opacity duration-150 whitespace-nowrap z-50"
+                >
+                  Preferences
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="w-full flex items-center justify-between py-2 px-3 rounded-md text-left text-[#65635E] hover:text-[#1A1917] hover:bg-[#FAF9F6] transition-colors cursor-pointer"
+                aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                <span className="flex items-center gap-2.5">
+                  {isDark ? <Sun className="w-4 h-4 text-[#E2734A] shrink-0" /> : <Moon className="w-4 h-4 shrink-0" />}
+                  <span className="text-xs font-medium">{isDark ? 'Light Mode' : 'Dark Mode'}</span>
+                </span>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#FAF9F6] border border-[#E6E4DD] text-[#75736E]">
+                  {isDark ? 'DARK' : 'LIGHT'}
+                </span>
+              </button>
+
+              {/* Expanded: Settings Icon + Label */}
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="flex items-center justify-center w-10 h-10 rounded-md text-[#65635E] hover:text-[#1A1917] hover:bg-[#FAF9F6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C85A32] cursor-pointer"
-                aria-label="Workspace Preferences"
+                className="w-full flex items-center justify-start py-2 px-3 gap-2.5 rounded-md text-left text-[#65635E] hover:text-[#1A1917] hover:bg-[#FAF9F6] transition-colors cursor-pointer"
               >
-                <Settings className="w-4 h-4" />
+                <Settings className="w-4 h-4 shrink-0" />
+                <span className="text-xs font-medium">Preferences</span>
               </button>
-              <div
-                role="tooltip"
-                className="pointer-events-none absolute left-full ml-3 top-1/2 -translate-y-1/2 px-2.5 py-1 bg-[#1A1917] text-white text-xs font-medium rounded shadow-sm opacity-0 group-hover:opacity-100 transition-opacity duration-150 whitespace-nowrap z-50"
-              >
-                Preferences
-              </div>
-            </div>
-          ) : (
-            /* Expanded: Settings Icon + Label */
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="w-full flex items-center justify-start py-2 px-3 gap-2.5 rounded-md text-left text-[#65635E] hover:text-[#1A1917] hover:bg-[#FAF9F6] transition-colors cursor-pointer"
-            >
-              <Settings className="w-4 h-4 shrink-0" />
-              <span className="text-xs font-medium">Preferences</span>
-            </button>
+            </>
           )}
         </div>
       </aside>
@@ -560,7 +600,15 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           <span className="text-xs font-bold tracking-widest text-[#1A1917]">SIGNAL LAB</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="p-2 text-[#65635E] hover:text-[#1A1917] rounded-md cursor-pointer"
+          >
+            {isDark ? <Sun className="w-4 h-4 text-[#E2734A]" /> : <Moon className="w-4 h-4" />}
+          </button>
           <button
             onClick={onOpenSettings}
             aria-label="Settings"

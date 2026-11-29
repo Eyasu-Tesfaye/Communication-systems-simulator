@@ -307,7 +307,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen bg-white text-[#1A1917] flex flex-col md:flex-row ${
+      className={`min-h-screen bg-white dark:bg-[#121110] text-[#1A1917] flex flex-col md:flex-row ${
         showSubtleGrid ? 'bg-[radial-gradient(#E6E4DD_1px,transparent_1px)] [background-size:24px_24px]' : ''
       }`}
     >

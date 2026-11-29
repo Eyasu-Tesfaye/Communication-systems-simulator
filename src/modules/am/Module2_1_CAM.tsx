@@ -16,6 +16,7 @@ import {
 import { AM_MODULES, AMSubTopic } from '../../data/modules';
 import { ModuleGlyph } from '../../components/ModuleGlyphs';
 import { MathView } from '../../components/MathView';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 import { CamEnvelopeDemodTab } from './CamEnvelopeDemodTab';
 import {
   InteractiveDiagramViewport,
@@ -58,8 +59,10 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
   isOvermodulated,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { isDark } = useTheme();
 
   useEffect(() => {
+    const ct = getCanvasTheme(isDark);
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -109,7 +112,7 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
 
     // Dynamic Horizontal Grid & Y Ticks
     const yTicks = computeNiceTicks(yMin, yMax, vp.isExpanded ? 8 : 5);
-    ctx.strokeStyle = '#EFEFEA';
+    ctx.strokeStyle = ct.gridMinor;
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.font = '10px JetBrains Mono, monospace';
@@ -123,7 +126,7 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
       ctx.lineTo(width - padR, y);
       ctx.stroke();
 
-      ctx.fillStyle = '#A8A69E';
+      ctx.fillStyle = ct.inkMuted;
       ctx.textAlign = 'right';
       ctx.fillText(formatVoltageTick(v, ySpan), padL - 6, y + 3);
     });
@@ -138,14 +141,14 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
       ctx.lineTo(x, padT + plotH);
       ctx.stroke();
 
-      ctx.fillStyle = '#8A8882';
+      ctx.fillStyle = ct.axisMuted;
       ctx.textAlign = 'center';
       ctx.fillText(formatTimeTick(tRel, tWinSpan), x, padT + plotH + 14);
     });
 
     // Bottom X-axis line
     ctx.setLineDash([]);
-    ctx.strokeStyle = '#D6D3CB';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(padL, padT + plotH);
@@ -155,14 +158,14 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
     // 0V Baseline Axis (when visible inside zoomed Y window)
     if (yMin <= 0 && yMax >= 0) {
       const zeroY = yOfV(0);
-      ctx.strokeStyle = '#8A8882';
+      ctx.strokeStyle = ct.axisMuted;
       ctx.lineWidth = 1.25;
       ctx.beginPath();
       ctx.moveTo(padL, zeroY);
       ctx.lineTo(width - padR, zeroY);
       ctx.stroke();
 
-      ctx.fillStyle = '#585651';
+      ctx.fillStyle = ct.inkSecondary;
       ctx.textAlign = 'right';
       ctx.fillText('0V', padL - 6, zeroY + 3);
     }
@@ -202,7 +205,7 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
     // Envelope curves: +Ac[1 + μ m(t)] and -Ac[1 + μ m(t)]
     if (showEnvelopes) {
       const envSteps = Math.max(300, Math.ceil(plotW / 1.5));
-      ctx.strokeStyle = '#C85A32';
+      ctx.strokeStyle = ct.terracotta;
       ctx.lineWidth = 1.75;
       ctx.setLineDash([4, 3]);
 
@@ -236,7 +239,7 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
     if (showBaseband) {
       const bbSteps = Math.max(300, Math.ceil(plotW / 1.5));
       ctx.beginPath();
-      ctx.strokeStyle = '#2563EB';
+      ctx.strokeStyle = ct.blue;
       ctx.lineWidth = 1.75;
       ctx.setLineDash([6, 4]);
 
@@ -255,7 +258,7 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
 
     // Modulated Carrier Waveform: high-resolution resampling inside zoomed window
     ctx.beginPath();
-    ctx.strokeStyle = showCarrierOnly ? '#585651' : '#1A1917';
+    ctx.strokeStyle = showCarrierOnly ? ct.inkSecondary : ct.ink;
     ctx.lineWidth = vp.zoomLevel > 4 ? 1.65 : 1.5;
 
     const carrierSamples = Math.max(1200, Math.ceil(plotW * 4));
@@ -277,7 +280,7 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
     // Simulated Diode + RC Envelope Detector Output (two-stage exact phase-locked integration)
     if (showEnvelopeDetector) {
       ctx.beginPath();
-      ctx.strokeStyle = '#059669';
+      ctx.strokeStyle = ct.emerald;
       ctx.lineWidth = 2.25;
 
       const rcTau = 1 / (2 * Math.PI * Math.max(fmHz * 6, 4000));
@@ -328,7 +331,7 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
     ctx.restore(); // end clip
 
     // Axis Window Summary
-    ctx.fillStyle = '#585651';
+    ctx.fillStyle = ct.inkSecondary;
     ctx.font = '10px JetBrains Mono, monospace';
     ctx.textAlign = 'right';
     ctx.fillText(
@@ -342,24 +345,24 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
     ctx.font = '10px JetBrains Mono, monospace';
     let legendX = padL + 6;
     const legendY = padT - 8;
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     ctx.fillText('s(t): AM Wave', legendX, legendY);
     legendX += 104;
 
     if (showEnvelopes) {
-      ctx.fillStyle = '#C85A32';
+      ctx.fillStyle = ct.terracotta;
       ctx.fillText('±E(t): Envelope', legendX, legendY);
       legendX += 110;
     }
 
     if (showBaseband) {
-      ctx.fillStyle = '#2563EB';
+      ctx.fillStyle = ct.blue;
       ctx.fillText('m(t): Baseband', legendX, legendY);
       legendX += 104;
     }
 
     if (showEnvelopeDetector) {
-      ctx.fillStyle = '#059669';
+      ctx.fillStyle = ct.emerald;
       ctx.fillText('v_det(t): Diode+RC', legendX, legendY);
     }
 
@@ -380,6 +383,7 @@ const CamTimeDomainCanvas: React.FC<CamTimeDomainCanvasProps> = ({
     showEnvelopeDetector,
     time,
     isOvermodulated,
+    isDark,
   ]);
 
   return <canvas ref={canvasRef} className="w-full h-full block" />;
@@ -403,8 +407,10 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
   bandwidth,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { isDark } = useTheme();
 
   useEffect(() => {
+    const ct = getCanvasTheme(isDark);
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -462,7 +468,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
 
     // Horizontal Amplitude Grid & Ticks
     const yTicks = computeNiceTicks(aMin, aMax, vp.isExpanded ? 6 : 4);
-    ctx.strokeStyle = '#EFEFEA';
+    ctx.strokeStyle = ct.gridMinor;
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.font = '10px JetBrains Mono, monospace';
@@ -475,7 +481,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
       ctx.lineTo(width - padR, y);
       ctx.stroke();
 
-      ctx.fillStyle = '#A8A69E';
+      ctx.fillStyle = ct.inkMuted;
       ctx.textAlign = 'right';
       const label =
         Math.abs(a) < aSpan * 1e-4
@@ -494,7 +500,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
     fTicks.forEach((f) => {
       const x = xOfF(f);
       if (x < padL - 1 || x > width - padR + 1) return;
-      ctx.strokeStyle = '#EFEFEA';
+      ctx.strokeStyle = ct.gridMinor;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(x, padT);
@@ -502,7 +508,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
       ctx.stroke();
 
       ctx.setLineDash([]);
-      ctx.strokeStyle = '#8A8882';
+      ctx.strokeStyle = ct.axisMuted;
       ctx.beginPath();
       ctx.moveTo(x, baseY);
       ctx.lineTo(x, baseY + 4);
@@ -513,7 +519,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
         Math.abs(f - lsbFreq) < fSpan * 0.08 ||
         Math.abs(f - usbFreq) < fSpan * 0.08;
       if (!nearSpike) {
-        ctx.fillStyle = '#8A8882';
+        ctx.fillStyle = ct.axisMuted;
         ctx.textAlign = 'center';
         ctx.fillText(`${formatFreqTick(f, fSpan)} kHz`, x, baseY + 16);
       }
@@ -521,7 +527,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
 
     // Baseline frequency axis
     ctx.setLineDash([]);
-    ctx.strokeStyle = '#8A8882';
+    ctx.strokeStyle = ct.axisMuted;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.moveTo(padL, baseY);
@@ -582,9 +588,9 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
       ctx.fillText(`${freq.toFixed(fSpan < 1 ? 2 : 1)} kHz`, x, baseY + 28);
     };
 
-    drawSpike(lsbFreq, sidebandAmpPeak, lsbX, '#585651', 2.5, 3.5, 'LSB');
-    drawSpike(carrierFreq, carrierAmpPeak, fcX, '#C85A32', 3, 4.5, 'Carrier (fc)', true);
-    drawSpike(usbFreq, sidebandAmpPeak, usbX, '#585651', 2.5, 3.5, 'USB');
+    drawSpike(lsbFreq, sidebandAmpPeak, lsbX, ct.inkSecondary, 2.5, 3.5, 'LSB');
+    drawSpike(carrierFreq, carrierAmpPeak, fcX, ct.terracotta, 3, 4.5, 'Carrier (fc)', true);
+    drawSpike(usbFreq, sidebandAmpPeak, usbX, ct.inkSecondary, 2.5, 3.5, 'USB');
 
     // Transmission Bandwidth Dimension Bar (BT = 2fm) clipped horizontally to plot
     const barLeft = Math.max(padL, lsbX);
@@ -592,7 +598,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
     const dimY = Math.max(padT + 14, yOfA(Math.max(carrierAmpPeak, sidebandAmpPeak)) - 22);
 
     if (barRight - barLeft > 24 && dimY >= padT + 8 && dimY <= baseY - 12) {
-      ctx.strokeStyle = '#75736E';
+      ctx.strokeStyle = ct.inkMuted;
       ctx.lineWidth = 1;
       ctx.setLineDash([2, 2]);
       ctx.beginPath();
@@ -609,7 +615,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = '#1A1917';
+      ctx.fillStyle = ct.ink;
       ctx.font = 'bold 10px JetBrains Mono, monospace';
       ctx.textAlign = 'center';
       ctx.fillText(`BT = 2fm = ${bandwidth.toFixed(1)} kHz`, (barLeft + barRight) / 2, dimY - 6);
@@ -626,6 +632,7 @@ const CamSpectrumCanvas: React.FC<CamSpectrumCanvasProps> = ({
     modIndex,
     carrierAmp,
     bandwidth,
+    isDark,
   ]);
 
   return <canvas ref={canvasRef} className="w-full h-full block" />;

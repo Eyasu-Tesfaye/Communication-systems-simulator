@@ -6,6 +6,7 @@ import {
   evaluateCdf,
   computeMoments,
 } from './probabilityEngine';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 
 export interface ShadedRegion {
   mode: 'less' | 'greater' | 'between' | 'point';
@@ -36,6 +37,7 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
   isGridVisible = true,
   className = '',
 }) => {
+  const { isDark } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hoverInfo, setHoverInfo] = useState<{
@@ -206,9 +208,11 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
       return false;
     };
 
+    const ct = getCanvasTheme(isDark);
+
     // 1. Draw Grid lines & background
     if (isGridVisible) {
-      ctx.strokeStyle = '#F0EEE8';
+      ctx.strokeStyle = ct.gridMinor;
       ctx.lineWidth = 1;
 
       // Horizontal grid
@@ -226,7 +230,7 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
         ctx.stroke();
 
         // Label
-        ctx.fillStyle = '#8A8882';
+        ctx.fillStyle = ct.inkMuted;
         ctx.font = '10px "JetBrains Mono", monospace';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
@@ -255,7 +259,7 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
         ctx.stroke();
 
         // Label
-        ctx.fillStyle = '#8A8882';
+        ctx.fillStyle = ct.inkMuted;
         ctx.font = '10px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
@@ -337,8 +341,8 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
           if (k < kEnd && nextCdf > cdfVal) {
             ctx.beginPath();
             ctx.arc(px2, py, 3, 0, 2 * Math.PI);
-            ctx.fillStyle = '#FFFFFF';
-            ctx.strokeStyle = '#C85A32';
+            ctx.fillStyle = ct.halo;
+            ctx.strokeStyle = ct.terracotta;
             ctx.lineWidth = 1.5;
             ctx.fill();
             ctx.stroke();
@@ -366,7 +370,7 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
-        ctx.strokeStyle = '#C85A32';
+        ctx.strokeStyle = ct.terracotta;
         ctx.lineWidth = 2.5;
         ctx.stroke();
       }
@@ -390,22 +394,22 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
           ctx.beginPath();
           ctx.moveTo(px, basePy);
           ctx.lineTo(px, py);
-          ctx.strokeStyle = isSelected ? '#C85A32' : '#8A8882';
+          ctx.strokeStyle = isSelected ? ct.terracotta : ct.axisMuted;
           ctx.lineWidth = isSelected ? 2.5 : 1.75;
           ctx.stroke();
 
           // Circle head
           ctx.beginPath();
           ctx.arc(px, py, isSelected ? 4.5 : 3.5, 0, 2 * Math.PI);
-          ctx.fillStyle = isSelected ? '#C85A32' : '#FFFFFF';
-          ctx.strokeStyle = isSelected ? '#B54E28' : '#585651';
+          ctx.fillStyle = isSelected ? ct.terracotta : ct.halo;
+          ctx.strokeStyle = isSelected ? '#B54E28' : ct.axis;
           ctx.lineWidth = isSelected ? 2 : 1.5;
           ctx.fill();
           ctx.stroke();
 
           // Subtle number above spike if probability is notable
           if (p >= 0.04 && kEnd - kStart <= 22) {
-            ctx.fillStyle = isSelected ? '#C85A32' : '#75736E';
+            ctx.fillStyle = isSelected ? ct.terracotta : ct.inkMuted;
             ctx.font = '9px "JetBrains Mono", monospace';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'bottom';
@@ -471,7 +475,7 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
       if (muPx >= pad.left && muPx <= pad.left + plotW) {
         ctx.save();
         ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = '#1A1917';
+        ctx.strokeStyle = ct.ink;
         ctx.lineWidth = 1.25;
         ctx.beginPath();
         ctx.moveTo(muPx, pad.top);
@@ -479,13 +483,13 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
         ctx.stroke();
 
         // Little μ pill label at top
-        ctx.fillStyle = '#FAF9F6';
-        ctx.strokeStyle = '#E6E4DD';
+        ctx.fillStyle = ct.bg;
+        ctx.strokeStyle = ct.gridMajor;
         ctx.lineWidth = 1;
         ctx.fillRect(muPx - 16, pad.top - 18, 32, 16);
         ctx.strokeRect(muPx - 16, pad.top - 18, 32, 16);
 
-        ctx.fillStyle = '#1A1917';
+        ctx.fillStyle = ct.ink;
         ctx.font = 'bold 9px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -495,7 +499,7 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
     }
 
     // 5. Draw Baseline & Axis Lines
-    ctx.strokeStyle = '#1A1917';
+    ctx.strokeStyle = ct.ink;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(pad.left, pad.top + plotH);
@@ -508,7 +512,7 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
     ctx.stroke();
 
     // Axis Labels
-    ctx.fillStyle = '#585651';
+    ctx.fillStyle = ct.inkSecondary;
     ctx.font = '500 11px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Random Variable Value (x)', pad.left + plotW / 2, height - 8);
@@ -519,7 +523,7 @@ export const ProbabilityPlotCanvas: React.FC<ProbabilityPlotCanvasProps> = ({
     ctx.textAlign = 'center';
     ctx.fillText(plotMode === 'cdf' ? 'Cumulative Probability F(x)' : isDiscrete ? 'Probability Mass P(X=k)' : 'Probability Density f(x)', 0, 0);
     ctx.restore();
-  }, [distType, params, plotMode, shadedRegion, domain, empiricalBins, isGridVisible, isDiscrete, moments]);
+  }, [isDark, distType, params, plotMode, shadedRegion, domain, empiricalBins, isGridVisible, isDiscrete, moments]);
 
   // Redraw on window resize or prop update
   useEffect(() => {

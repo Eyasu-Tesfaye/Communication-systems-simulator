@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -19,11 +20,251 @@
     color: #1A1917;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  html.dark body {
+    background-color: #121110;
+    color: #F3F1EA;
   }
 
   code, pre, kbd, samp {
     font-family: var(--font-mono);
   }
+}
+
+/* ============================================================================
+ * Dark Mode Surface, Border, Typography & SVG Calibration
+ * Preserves the warm terracotta + editorial scientific Signal Lab palette
+ * across all 13 modules and shared workspace components.
+ * ============================================================================ */
+html.dark {
+  --terracotta: #E2734A;
+  --terracotta-hover: #C85A32;
+  --terracotta-light: rgba(200, 90, 50, 0.14);
+  --surface-warm: #141311;
+  --surface-subtle: #201E1B;
+  --surface-muted: #282522;
+  --border-neutral: #2F2C27;
+}
+
+/* Primary & Secondary Surfaces */
+html.dark .bg-white {
+  background-color: #1A1917;
+}
+html.dark .bg-white\/95 {
+  background-color: rgba(26, 25, 23, 0.95);
+}
+html.dark .bg-white\/90 {
+  background-color: rgba(26, 25, 23, 0.90);
+}
+html.dark .bg-white\/85 {
+  background-color: rgba(26, 25, 23, 0.85);
+}
+html.dark .bg-white\/80 {
+  background-color: rgba(26, 25, 23, 0.80);
+}
+html.dark .bg-white\/75 {
+  background-color: rgba(26, 25, 23, 0.78);
+}
+html.dark .bg-\[\#FAF9F6\],
+html.dark .bg-\[\#FCFCFA\],
+html.dark .bg-\[\#FDFCFA\] {
+  background-color: #141311;
+}
+html.dark .bg-\[\#FAF9F6\]\/95,
+html.dark .bg-\[\#FAF9F6\]\/90,
+html.dark .bg-\[\#FAF9F6\]\/80 {
+  background-color: rgba(20, 19, 17, 0.92);
+}
+html.dark .bg-\[\#F3F2EC\],
+html.dark .bg-\[\#EFEFEA\],
+html.dark .bg-\[\#EFECE5\],
+html.dark .bg-\[\#F4F2EC\],
+html.dark .bg-\[\#F0EFEA\],
+html.dark .bg-\[\#EBEAE3\],
+html.dark .bg-\[\#E6E4DD\] {
+  background-color: #24221F;
+}
+html.dark .bg-\[\#FBF4F0\] {
+  background-color: rgba(200, 90, 50, 0.14);
+}
+html.dark .bg-\[\#1A1917\] {
+  background-color: #34312C;
+}
+html.dark .bg-\[\#DCD9D0\] {
+  background-color: #3D3933;
+}
+html.dark .hover\:bg-\[\#FAF9F6\]:hover,
+html.dark .hover\:bg-\[\#FCFCFA\]:hover {
+  background-color: #24221F;
+}
+html.dark .hover\:bg-\[\#EFECE5\]:hover,
+html.dark .hover\:bg-\[\#F3F2EC\]:hover {
+  background-color: #2E2B27;
+}
+html.dark .hover\:bg-\[\#FBF4F0\]:hover {
+  background-color: rgba(200, 90, 50, 0.2);
+}
+html.dark .hover\:bg-\[\#2C2A26\]:hover,
+html.dark .hover\:bg-\[\#2D2B28\]:hover {
+  background-color: #44403A;
+}
+
+/* Borders & Dividers */
+html.dark .border-\[\#E6E4DD\],
+html.dark .border-\[\#E6E4DD\]\/80,
+html.dark .border-\[\#E6E4DD\]\/60,
+html.dark .border-\[\#F0EFEA\],
+html.dark .border-\[\#D9D7CE\],
+html.dark .border-\[\#D1CFCE\],
+html.dark .border-\[\#DCD9D0\] {
+  border-color: #2F2C27;
+}
+html.dark .border-\[\#1A1917\] {
+  border-color: #544F47;
+}
+html.dark .hover\:border-\[\#D1CFCE\]:hover {
+  border-color: #48443D;
+}
+html.dark .divide-\[\#E6E4DD\] > :not(:last-child) {
+  border-color: #2F2C27;
+}
+
+/* Text Ink Hierarchy */
+html.dark .text-\[\#1A1917\],
+html.dark .text-\[\#2D2B28\] {
+  color: #F3F1EA;
+}
+html.dark .text-\[\#484642\],
+html.dark .text-\[\#585651\],
+html.dark .text-\[\#65635E\] {
+  color: #C0BBB0;
+}
+html.dark .text-\[\#75736E\],
+html.dark .text-\[\#8A8882\],
+html.dark .text-\[\#8C8983\],
+html.dark .text-\[\#A8A69E\],
+html.dark .text-\[\#D1CFCE\] {
+  color: #918C82;
+}
+html.dark .hover\:text-\[\#1A1917\]:hover,
+html.dark .group:hover .group-hover\:text-\[\#1A1917\] {
+  color: #FFFFFF;
+}
+
+/* Semantic Signal Colors tuned for Dark Contrast */
+html.dark .text-\[\#C85A32\] {
+  color: #E2734A;
+}
+html.dark .text-\[\#B54E28\] {
+  color: #EA855F;
+}
+html.dark .text-\[\#3B6780\] {
+  color: #6CA6C4;
+}
+html.dark .text-\[\#1E7B56\] {
+  color: #34B884;
+}
+html.dark .text-\[\#059669\] {
+  color: #34D399;
+}
+html.dark .text-\[\#2563EB\] {
+  color: #60A5FA;
+}
+html.dark .text-\[\#0284C7\] {
+  color: #38BDF8;
+}
+html.dark .text-\[\#D97706\] {
+  color: #FBBF24;
+}
+html.dark .text-\[\#DC2626\] {
+  color: #F87171;
+}
+html.dark .text-\[\#2E6F7E\] {
+  color: #5EB4C7;
+}
+
+/* Subtle Engineering Background Grid in Dark Mode */
+html.dark .bg-\[radial-gradient\(\#E6E4DD_1px\,transparent_1px\)\] {
+  background-image: radial-gradient(#2D2A25 1px, transparent 1px);
+}
+
+/* Inline SVG Plots & Diagrams (excludes Lucide UI icons) */
+html.dark svg:not(.lucide) [stroke="#1A1917"],
+html.dark svg:not(.lucide) .stroke-\[\#1A1917\] {
+  stroke: #F3F1EA;
+}
+html.dark svg:not(.lucide) [fill="#1A1917"],
+html.dark svg:not(.lucide) .fill-\[\#1A1917\] {
+  fill: #F3F1EA;
+}
+html.dark svg:not(.lucide) [stroke="#484642"],
+html.dark svg:not(.lucide) [stroke="#585651"],
+html.dark svg:not(.lucide) .stroke-\[\#585651\] {
+  stroke: #B5B0A4;
+}
+html.dark svg:not(.lucide) [fill="#484642"],
+html.dark svg:not(.lucide) [fill="#585651"],
+html.dark svg:not(.lucide) .fill-\[\#484642\],
+html.dark svg:not(.lucide) .fill-\[\#585651\] {
+  fill: #C0BBB0;
+}
+html.dark svg:not(.lucide) [stroke="#75736E"],
+html.dark svg:not(.lucide) [stroke="#8A8882"],
+html.dark svg:not(.lucide) .stroke-\[\#75736E\],
+html.dark svg:not(.lucide) .stroke-\[\#8A8882\] {
+  stroke: #918C82;
+}
+html.dark svg:not(.lucide) [fill="#75736E"],
+html.dark svg:not(.lucide) [fill="#8A8882"],
+html.dark svg:not(.lucide) .fill-\[\#75736E\],
+html.dark svg:not(.lucide) .fill-\[\#8A8882\],
+html.dark svg:not(.lucide) .fill-\[\#A8A69E\] {
+  fill: #969187;
+}
+html.dark svg:not(.lucide) [stroke="#EFEFEA"],
+html.dark svg:not(.lucide) [stroke="#F4F4F0"],
+html.dark svg:not(.lucide) [stroke="#F4F2EC"],
+html.dark svg:not(.lucide) [stroke="#E5E2D9"],
+html.dark svg:not(.lucide) [stroke="#EBE8DF"],
+html.dark svg:not(.lucide) [stroke="#E2E0D8"],
+html.dark svg:not(.lucide) [stroke="#E6E4DD"],
+html.dark svg:not(.lucide) [stroke="#DCD9D0"],
+html.dark svg:not(.lucide) [stroke="#CCC8BC"],
+html.dark svg:not(.lucide) .stroke-\[\#E6E4DD\] {
+  stroke: #2F2C27;
+}
+html.dark svg:not(.lucide) [fill="#FFFFFF"],
+html.dark svg:not(.lucide) [fill="#FAF9F6"] {
+  fill: #1A1917;
+}
+html.dark svg:not(.lucide) [stroke="#FFFFFF"] {
+  stroke: #1A1917;
+}
+html.dark svg:not(.lucide) [stroke="#3B6780"] {
+  stroke: #6CA6C4;
+}
+html.dark svg:not(.lucide) [fill="#3B6780"] {
+  fill: #6CA6C4;
+}
+html.dark svg:not(.lucide) [stroke="#1E7B56"] {
+  stroke: #34B884;
+}
+html.dark svg:not(.lucide) [fill="#1E7B56"] {
+  fill: #34B884;
+}
+html.dark svg:not(.lucide) [stroke="#C85A32"] {
+  stroke: #E2734A;
+}
+html.dark svg:not(.lucide) [fill="#C85A32"] {
+  fill: #E2734A;
+}
+
+/* Native form inputs & selects in Dark Mode */
+html.dark select option {
+  background-color: #1A1917;
+  color: #F3F1EA;
 }
 
 /* Custom subtle scrollbar */
@@ -43,4 +284,12 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: #C4C2B8;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #3B3731;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #524D45;
 }

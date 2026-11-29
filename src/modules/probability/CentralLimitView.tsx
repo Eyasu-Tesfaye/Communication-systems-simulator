@@ -10,10 +10,12 @@ import {
   Waves,
 } from 'lucide-react';
 import { MathView } from '../../components/MathView';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 
 type PopulationType = 'uniform' | 'exponential' | 'bimodal' | 'die_roll';
 
 export const CentralLimitView: React.FC = () => {
+  const { isDark } = useTheme();
   const [popType, setPopType] = useState<PopulationType>('uniform');
   const [sampleSizeN, setSampleSizeN] = useState<number>(10); // n items per average
   const [numTrialsN, setNumTrialsN] = useState<number>(2000); // N averages generated
@@ -178,8 +180,10 @@ export const CentralLimitView: React.FC = () => {
     const { minX, maxX } = popProperties;
     const xToPx = (x: number) => pad.left + ((x - minX) / (maxX - minX)) * plotW;
 
+    const ct = getCanvasTheme(isDark);
+
     // Draw baseline
-    ctx.strokeStyle = '#E6E4DD';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(pad.left, pad.top + plotH);
@@ -187,8 +191,8 @@ export const CentralLimitView: React.FC = () => {
     ctx.stroke();
 
     // Render population shape
-    ctx.strokeStyle = '#585651';
-    ctx.fillStyle = 'rgba(88, 86, 81, 0.12)';
+    ctx.strokeStyle = ct.inkSecondary;
+    ctx.fillStyle = isDark ? 'rgba(198, 194, 184, 0.14)' : 'rgba(88, 86, 81, 0.12)';
     ctx.lineWidth = 2;
 
     if (popType === 'uniform') {
@@ -262,11 +266,11 @@ export const CentralLimitView: React.FC = () => {
     ctx.stroke();
     ctx.restore();
 
-    ctx.fillStyle = '#C85A32';
+    ctx.fillStyle = ct.terracotta;
     ctx.font = 'bold 9px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`μ = ${popProperties.mean.toFixed(1)}`, muPx, pad.top + 8);
-  }, [popType, popProperties]);
+  }, [isDark, popType, popProperties]);
 
   // Render CLT Histogram & Gaussian Overlay Canvas
   useEffect(() => {
@@ -323,8 +327,10 @@ export const CentralLimitView: React.FC = () => {
 
     const yToPx = (y: number) => pad.top + plotH - (y / yMax) * plotH;
 
+    const ct = getCanvasTheme(isDark);
+
     // Draw grid
-    ctx.strokeStyle = '#F0EEE8';
+    ctx.strokeStyle = ct.gridMinor;
     ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
       const py = pad.top + (plotH / 4) * i;
@@ -335,8 +341,8 @@ export const CentralLimitView: React.FC = () => {
     }
 
     // Draw Histogram Bars
-    ctx.fillStyle = 'rgba(74, 107, 130, 0.28)';
-    ctx.strokeStyle = '#4A6B82';
+    ctx.fillStyle = isDark ? 'rgba(108, 166, 196, 0.28)' : 'rgba(74, 107, 130, 0.28)';
+    ctx.strokeStyle = isDark ? '#6CA6C4' : '#4A6B82';
     ctx.lineWidth = 1;
 
     for (let i = 0; i < numBins; i++) {
@@ -366,12 +372,12 @@ export const CentralLimitView: React.FC = () => {
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
-    ctx.strokeStyle = '#C85A32';
+    ctx.strokeStyle = ct.terracotta;
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
     // Baseline
-    ctx.strokeStyle = '#1A1917';
+    ctx.strokeStyle = ct.ink;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.moveTo(pad.left, pad.top + plotH);
@@ -379,13 +385,13 @@ export const CentralLimitView: React.FC = () => {
     ctx.stroke();
 
     // Axis Labels
-    ctx.fillStyle = '#75736E';
+    ctx.fillStyle = ct.inkMuted;
     ctx.font = '10px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`${xMin.toFixed(2)}`, pad.left, pad.top + plotH + 16);
     ctx.fillText(`μ = ${center.toFixed(2)}`, xToPx(center), pad.top + plotH + 16);
     ctx.fillText(`${xMax.toFixed(2)}`, pad.left + plotW, pad.top + plotH + 16);
-  }, [sampleMeans, popProperties, theoreticalSE]);
+  }, [isDark, sampleMeans, popProperties, theoreticalSE]);
 
   // Handle animate / batch addition
   const handleSimulate = () => {

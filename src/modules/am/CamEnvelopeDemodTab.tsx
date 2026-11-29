@@ -13,6 +13,7 @@ import {
   Gauge,
 } from 'lucide-react';
 import { MathView } from '../../components/MathView';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 import {
   InteractiveDiagramViewport,
   DiagramViewportContext,
@@ -178,8 +179,10 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
   isDiodeForward,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { isDark } = useTheme();
 
   useEffect(() => {
+    const ct = getCanvasTheme(isDark);
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -241,7 +244,7 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
 
     // Dynamic Horizontal Grid & Voltage Ticks
     const yTicks = computeNiceTicks(yMin, yMax, vp.isExpanded ? 8 : 5);
-    ctx.strokeStyle = '#EFEFEA';
+    ctx.strokeStyle = ct.gridMinor;
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.font = '10px JetBrains Mono, monospace';
@@ -255,7 +258,7 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
       ctx.lineTo(width - padR, y);
       ctx.stroke();
 
-      ctx.fillStyle = '#A8A69E';
+      ctx.fillStyle = ct.inkMuted;
       ctx.textAlign = 'right';
       ctx.fillText(formatVoltageTick(v, ySpan), padL - 6, y + 3);
     });
@@ -270,14 +273,14 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
       ctx.lineTo(x, padT + plotH);
       ctx.stroke();
 
-      ctx.fillStyle = '#8A8882';
+      ctx.fillStyle = ct.axisMuted;
       ctx.textAlign = 'center';
       ctx.fillText(formatTimeTick(tRel, tWinSpan), x, padT + plotH + 14);
     });
 
     // Bottom X-axis line
     ctx.setLineDash([]);
-    ctx.strokeStyle = '#D6D3CB';
+    ctx.strokeStyle = ct.gridMajor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(padL, padT + plotH);
@@ -287,14 +290,14 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
     // 0V Baseline Axis (when visible inside zoomed Y window)
     if (yMin <= 0 && yMax >= 0) {
       const zeroY = yOfV(0);
-      ctx.strokeStyle = '#8A8882';
+      ctx.strokeStyle = ct.axisMuted;
       ctx.lineWidth = 1.25;
       ctx.beginPath();
       ctx.moveTo(padL, zeroY);
       ctx.lineTo(width - padR, zeroY);
       ctx.stroke();
 
-      ctx.fillStyle = '#585651';
+      ctx.fillStyle = ct.inkSecondary;
       ctx.textAlign = 'right';
       ctx.fillText('0V', padL - 6, zeroY + 3);
     }
@@ -328,7 +331,7 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
     // Trace 1: Incoming AM Wave s(t)
     if (showAmWave) {
       ctx.beginPath();
-      ctx.strokeStyle = 'rgba(26, 25, 23, 0.22)';
+      ctx.strokeStyle = isDark ? 'rgba(243, 241, 234, 0.25)' : 'rgba(26, 25, 23, 0.22)';
       ctx.lineWidth = 1.15;
       for (let i = 0; i < n; i++) {
         const x = padL + (i / (n - 1)) * plotW;
@@ -342,7 +345,7 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
     // Trace 2: Half-Wave Rectified Diode Output v_rect(t)
     if (showRectified) {
       ctx.beginPath();
-      ctx.strokeStyle = 'rgba(200, 90, 50, 0.65)';
+      ctx.strokeStyle = isDark ? 'rgba(226, 115, 74, 0.72)' : 'rgba(200, 90, 50, 0.65)';
       ctx.lineWidth = 1.4;
       for (let i = 0; i < n; i++) {
         const x = padL + (i / (n - 1)) * plotW;
@@ -356,7 +359,7 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
     // Trace 4: Original Baseband Message m(t)
     if (showBasebandRef) {
       ctx.beginPath();
-      ctx.strokeStyle = '#2563EB';
+      ctx.strokeStyle = ct.blue;
       ctx.lineWidth = 1.75;
       ctx.setLineDash([6, 4]);
       for (let i = 0; i < n; i++) {
@@ -372,7 +375,7 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
     // Trace 3: RC Capacitor Smoothed Output v_out(t)
     if (showRcOutput) {
       ctx.beginPath();
-      ctx.strokeStyle = '#059669';
+      ctx.strokeStyle = ct.emerald;
       ctx.lineWidth = 2.4;
       for (let i = 0; i < n; i++) {
         const x = padL + (i / (n - 1)) * plotW;
@@ -404,9 +407,9 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
         const py = yOfV(localPt.vOut);
         ctx.beginPath();
         ctx.arc(probeX, py, 4, 0, 2 * Math.PI);
-        ctx.fillStyle = isDiodeForward ? '#059669' : '#D97706';
+        ctx.fillStyle = isDiodeForward ? ct.emerald : ct.amber;
         ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
+        ctx.strokeStyle = ct.halo;
         ctx.lineWidth = 1.5;
         ctx.stroke();
       }
@@ -415,7 +418,7 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
     ctx.restore(); // end clip
 
     // Dynamic Time Window Label
-    ctx.fillStyle = '#585651';
+    ctx.fillStyle = ct.inkSecondary;
     ctx.font = '10px JetBrains Mono, monospace';
     ctx.textAlign = 'right';
     ctx.fillText(
@@ -431,22 +434,22 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
     const ly = padT - 9;
 
     if (showAmWave) {
-      ctx.fillStyle = '#75736E';
+      ctx.fillStyle = ct.inkMuted;
       ctx.fillText('s(t) AM Wave', lx, ly);
       lx += 94;
     }
     if (showRectified) {
-      ctx.fillStyle = '#C85A32';
+      ctx.fillStyle = ct.terracotta;
       ctx.fillText('v_rect(t) Diode', lx, ly);
       lx += 110;
     }
     if (showRcOutput) {
-      ctx.fillStyle = '#059669';
+      ctx.fillStyle = ct.emerald;
       ctx.fillText('v_out(t) RC Smoothed', lx, ly);
       lx += 140;
     }
     if (showBasebandRef) {
-      ctx.fillStyle = '#2563EB';
+      ctx.fillStyle = ct.blue;
       ctx.fillText('m(t) Baseband Ref', lx, ly);
     }
 
@@ -469,6 +472,7 @@ const DemodOscilloscopeCanvas: React.FC<DemodOscilloscopeCanvasProps> = ({
     showBasebandRef,
     probeFrac,
     isDiodeForward,
+    isDark,
   ]);
 
   return <canvas ref={canvasRef} className="w-full h-full block" />;

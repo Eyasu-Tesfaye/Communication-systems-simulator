@@ -43,6 +43,7 @@ import {
   generateFourierGlyphPreset,
 } from './fourierMath';
 import { DraggableFullscreenControls } from '../../components/DraggableFullscreenControls';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 
 export type EpicycleMode = 'signal' | 'shape';
 export type SignalPreset = 'square' | 'sawtooth' | 'triangle';
@@ -74,6 +75,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
   onSpeedChange,
   resetTrigger,
 }) => {
+  const { isDark } = useTheme();
   // Mode: 'signal' (1D Waveform) or 'shape' (2D Contour)
   const [activeCategory, setActiveCategory] = useState<EpicycleMode>('signal');
   const [selectedSignal, setSelectedSignal] = useState<SignalPreset>('square');
@@ -310,6 +312,8 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
       '#9333EA',
     ];
 
+    const ct = getCanvasTheme(isDark);
+
     // ========================================================
     // MODE 1: 1D Signal Waveforms (Circles FAR LEFT -> Wave on RIGHT)
     // ========================================================
@@ -325,7 +329,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
       const waveWidth = width - waveStartX - 25;
 
       // Zero Axis Grid
-      ctx.strokeStyle = '#E6E4DD';
+      ctx.strokeStyle = ct.gridMajor;
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
 
@@ -420,7 +424,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
       ctx.beginPath();
       ctx.moveTo(tipX, tipY);
       ctx.lineTo(waveStartX, tipY);
-      ctx.strokeStyle = '#2563EB';
+      ctx.strokeStyle = ct.blue;
       ctx.lineWidth = 1.75;
       ctx.setLineDash([4, 3]);
       ctx.stroke();
@@ -429,18 +433,18 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
       // Phasor tip dot
       ctx.beginPath();
       ctx.arc(tipX, tipY, 4.5, 0, 2 * Math.PI);
-      ctx.fillStyle = '#C85A32';
+      ctx.fillStyle = ct.terracotta;
       ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
+      ctx.strokeStyle = ct.halo;
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
       // Wave pen start dot
       ctx.beginPath();
       ctx.arc(waveStartX, tipY, 4, 0, 2 * Math.PI);
-      ctx.fillStyle = '#2563EB';
+      ctx.fillStyle = ct.blue;
       ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
+      ctx.strokeStyle = ct.halo;
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
@@ -479,7 +483,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
           if (i === 0) ctx.moveTo(x, targetY);
           else ctx.lineTo(x, targetY);
         }
-        ctx.strokeStyle = '#DCD9D0';
+        ctx.strokeStyle = ct.axisMuted;
         ctx.lineWidth = 1.5;
         ctx.setLineDash([4, 3]);
         ctx.stroke();
@@ -503,7 +507,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
-      ctx.strokeStyle = '#1A1917';
+      ctx.strokeStyle = ct.ink;
       ctx.lineWidth = 2.5;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -511,11 +515,11 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
 
       // 7. Labels
       ctx.font = '700 10px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#C85A32';
+      ctx.fillStyle = ct.terracotta;
       ctx.textAlign = 'left';
       ctx.fillText(`PHASORS (N = ${harmonicsN})`, centerX - 40, 24);
 
-      ctx.fillStyle = '#2563EB';
+      ctx.fillStyle = ct.blue;
       ctx.textAlign = 'left';
       ctx.fillText(`SYNTHESIZED WAVEFORM x(t) [Target Scaled 1:1]`, waveStartX, 24);
 
@@ -529,7 +533,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
     const centerY = height / 2;
 
     // Grid
-    ctx.strokeStyle = '#F4F2EC';
+    ctx.strokeStyle = ct.gridMinor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(centerX, 20);
@@ -548,7 +552,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
-        ctx.strokeStyle = '#2563EB';
+        ctx.strokeStyle = ct.blue;
         ctx.lineWidth = 2.5;
         ctx.stroke();
       }
@@ -565,7 +569,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
         else ctx.lineTo(px, py);
       });
       ctx.closePath();
-      ctx.strokeStyle = '#DCD9D0';
+      ctx.strokeStyle = ct.axisMuted;
       ctx.lineWidth = 1.25;
       ctx.setLineDash([4, 4]);
       ctx.stroke();
@@ -631,7 +635,7 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       });
-      ctx.strokeStyle = '#1A1917';
+      ctx.strokeStyle = ct.ink;
       ctx.lineWidth = 2.5;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -641,12 +645,13 @@ export const EpicycleVisualizer: React.FC<EpicycleVisualizerProps> = ({
     // Pen tip marker
     ctx.beginPath();
     ctx.arc(curX, curY, 4.5, 0, 2 * Math.PI);
-    ctx.fillStyle = '#C85A32';
+    ctx.fillStyle = ct.terracotta;
     ctx.fill();
-    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeStyle = ct.halo;
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }, [
+    isDark,
     activeCategory,
     selectedSignal,
     signalHarmonics,

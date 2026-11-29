@@ -36,19 +36,26 @@ import {
   ChevronDown,
   ChevronUp,
   SlidersHorizontal,
+  Move,
+  RotateCw,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { MathView } from '../components/MathView';
 import { SimulationToolbar } from '../components/SimulationToolbar';
 import { DraggableFullscreenControls } from '../components/DraggableFullscreenControls';
+import { useTheme, getCanvasTheme } from '../context/ThemeContext';
 
 export default function Module6_EulerSignals({
   onNavigateHome,
   onNavigateModule,
 }) {
+  const { isDark, toggleTheme } = useTheme();
+
   // ---------------------------------------------------------------------------
-  // Primary Lab State
+  // Primary Lab State (3D Helix first, followed by 2D modes)
   // ---------------------------------------------------------------------------
-  const [labMode, setLabMode] = useState('euler'); // 'euler' | 'counter-rotating' | '3d'
+  const [labMode, setLabMode] = useState('3d'); // '3d' | 'euler' | 'counter-rotating'
   const [playbackState, setPlaybackState] = useState('paused'); // 'playing' | 'paused'
   const [speed, setSpeed] = useState('1×');
   const [isGridVisible, setIsGridVisible] = useState(true);
@@ -70,11 +77,15 @@ export default function Module6_EulerSignals({
   const [synthesisTarget, setSynthesisTarget] = useState('cosine'); // 'cosine' | 'sine'
   const [showImWaves, setShowImWaves] = useState(true);
 
-  // Mode 3 (3D Helix View) Camera & Projection Controls
+  // 3D Helix View Camera, Pan, Outward Spiral & Projection Controls
   const [camYaw, setCamYaw] = useState(35); // 0..360 deg
   const [camPitch, setCamPitch] = useState(22); // -90..90 deg
   const [camZoom, setCamZoom] = useState(1.0); // 0.6..1.8x
+  const [pan3D, setPan3D] = useState({ x: 0, y: 0 }); // Screen-space signal drag offset
+  const [interaction3DMode, setInteraction3DMode] = useState('rotate'); // 'rotate' | 'drag'
   const [helixTurns, setHelixTurns] = useState(2.0); // 1.0..4.0 cycles
+  const [axialRate, setAxialRate] = useState(0.85); // -1.0..+1.0 (a in z(t) = a·t)
+  const [helixOutwardSpan, setHelixOutwardSpan] = useState(1.0); // 0.6..2.4x Z-axis length
   const [show3DCosWall, setShow3DCosWall] = useState(true);
   const [show3DSinWall, setShow3DSinWall] = useState(true);
   const [show3DNegHelix, setShow3DNegHelix] = useState(false);
@@ -84,11 +95,19 @@ export default function Module6_EulerSignals({
   const [isDraggingPhasor, setIsDraggingPhasor] = useState(false);
   const eulerSvgRef = useRef(null);
 
-  // 3D Canvas & Orbit Dragging Refs
+  // 3D Canvas & Orbit/Pan Dragging Refs
   const canvas3DRef = useRef(null);
   const canvas3DFsRef = useRef(null);
   const isDragging3DRef = useRef(false);
-  const drag3DStartRef = useRef({ x: 0, y: 0, yaw: 35, pitch: 22 });
+  const drag3DStartRef = useRef({
+    x: 0,
+    y: 0,
+    yaw: 35,
+    pitch: 22,
+    panX: 0,
+    panY: 0,
+    action: 'rotate',
+  });
 
   // Accessibility live region
   const [announcement, setAnnouncement] = useState('');
@@ -177,14 +196,18 @@ export default function Module6_EulerSignals({
     setThetaDeg(45);
     setAmplitude(1.0);
     setOmega(2.0);
-    setAnnouncement('Reset phasor to 45 degrees, amplitude 1.0, angular velocity 2.0 radians per second.');
+    setAxialRate(0.85);
+    setAnnouncement('Reset phasor to 45 degrees, amplitude 1.0, angular velocity 2.0 radians per second, and axial rate 0.85.');
   }, []);
 
   const handleResetCamera = useCallback(() => {
     setCamYaw(35);
     setCamPitch(22);
     setCamZoom(1.0);
+    setPan3D({ x: 0, y: 0 });
     setHelixTurns(2.0);
+    setAxialRate(0.85);
+    setHelixOutwardSpan(1.0);
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -227,10 +250,16 @@ export default function Module6_EulerSignals({
   const beginnerInsight = useMemo(() => {
     const rounded = Math.round(thetaDeg) % 360;
     if (labMode === '3d') {
+      const axialNote =
+        Math.abs(axialRate) < 0.01
+          ? ' Currently a = 0: z(t) = 0 collapses the trajectory into a flat circular rotation of radius A in the XY plane.'
+          : axialRate > 0
+          ? ` Currently a = +${axialRate.toFixed(2)}: constant-radius helix extends along +Z (z(t) = at).`
+          : ` Currently a = ${axialRate.toFixed(2)}: constant-radius helix extends along −Z (z(t) = at).`;
       if (show3DNegHelix) {
-        return `3D ±ω Superposition: Two counter-rotating half-amplitude helices (${amplitude.toFixed(1)}/2)·e^(+jωt) and (${amplitude.toFixed(1)}/2)·e^(−jωt) cancel along Im = 0 (dashed rungs) to leave the pure real ${synthesisTarget === 'cosine' ? 'cos(ωt)' : 'sin(ωt)'} wave in green.`;
+        return `3D ±ω Superposition: Counter-rotating half-amplitude helices (${amplitude.toFixed(1)}/2)·e^(+jωt) and (${amplitude.toFixed(1)}/2)·e^(−jωt) progress along z(t) = a·t and cancel along Im = 0 to leave the pure real ${synthesisTarget === 'cosine' ? 'cos(ωt)' : 'sin(ωt)'} wave.${axialNote}`;
       }
-      return `In 3D space (Time × Real × Imaginary), e^(jωt) forms a circular helix. Viewing from the Front collapses it into the 2D circle; viewing from the Top reveals cos(ωt); viewing from the Side reveals sin(ωt).`;
+      return `Parametric Euler Helix: x(t) = A·cos(ωt), y(t) = A·sin(ωt), z(t) = a·t maintains constant radius A while a controls pitch & direction along Z.${axialNote}`;
     }
     if (labMode === 'euler') {
       if (rounded === 0) {
@@ -252,7 +281,7 @@ export default function Module6_EulerSignals({
       return `The +ω vector (${(0.5 * realPart).toFixed(2)} + j${(0.5 * imagPart).toFixed(2)}) and −ω vector (${(0.5 * realPart).toFixed(2)} − j${(0.5 * imagPart).toFixed(2)}) project equal and opposite ±Im waves to the right (canceling to 0), while their combined sum drops straight down into ${realPart.toFixed(3)} = r·cos(ωt).`;
     }
     return `For sin(ωt) = (e^(+jωt) − e^(−jωt)) / (2j), the ±Im components still cancel horizontally to 0 while the combined real wave streams downward as ${imagPart.toFixed(3)} = r·sin(ωt).`;
-  }, [thetaDeg, labMode, cosVal, sinVal, realPart, imagPart, synthesisTarget]);
+  }, [thetaDeg, labMode, cosVal, sinVal, realPart, imagPart, synthesisTarget, amplitude, axialRate, show3DNegHelix]);
 
   // ---------------------------------------------------------------------------
   // Mode 1 Geometry: Orthographic Circle -> Sin(θ) Rightward & Cos(θ) Downward
@@ -516,9 +545,11 @@ export default function Module6_EulerSignals({
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, width, height);
 
+      const ct = getCanvasTheme(isDark);
+
       // Subtle engineering grid in 3D backdrop if enabled
       if (isGridVisible) {
-        ctx.strokeStyle = '#ECEAE1';
+        ctx.strokeStyle = ct.gridMinor;
         ctx.lineWidth = 1;
         for (let gx = 0; gx < width; gx += 32) {
           ctx.beginPath();
@@ -542,25 +573,42 @@ export default function Module6_EulerSignals({
       const cosP = Math.cos(pitchRad);
       const sinP = Math.sin(pitchRad);
 
-      // Tightened wall extent so planes snugly hug the circle & waves (no oversized empty walls)
-      const wallExtent = Math.max(1.1, amplitude * 1.06);
+      // Constant radius A = amplitude; Z-axis extends linearly via z(t) = a * t around z = 0
+      const wallExtent = Math.max(1.1, amplitude * 1.1);
 
       // Safe unobstructed drawing rect (reserves room below for floating sticky bar in fullscreen)
       const padX = Math.max(24, width * 0.035);
       const topSafe = 16;
       const bottomSafe = inFs
         ? isFsControlsCollapsed
-          ? Math.min(height * 0.32, 124)
-          : Math.min(height * 0.48, 246)
+          ? Math.min(height * 0.25, 108)
+          : Math.min(height * 0.44, 232)
         : 14;
       const availW = Math.max(120, width - padX * 2);
       const availH = Math.max(120, height - topSafe - bottomSafe);
       const aspect = availW / availH;
 
-      // Expand time axis on wider viewports so the 3D helix uses horizontal space efficiently
-      const tHalf = aspect > 1.7 ? 2.15 : aspect > 1.3 ? 1.8 : 1.45;
-      const tFront = -tHalf;
-      const tBack = tHalf;
+      // Normal length in embedded view; extended length in fullscreen
+      const baseZHalf = inFs
+        ? aspect > 1.7
+          ? 3.05
+          : aspect > 1.3
+          ? 2.55
+          : 1.95
+        : aspect > 1.7
+        ? 2.15
+        : aspect > 1.3
+        ? 1.8
+        : 1.45;
+      const zHalf = baseZHalf * helixOutwardSpan;
+      const totalZLength = 2 * zHalf;
+
+      // Direct full Z-length along the outward helix direction (+Z for a > 0, -Z for a < 0, centered at 0 for a = 0)
+      const dirBlend = Math.max(-1, Math.min(1, axialRate / 0.25));
+      const zNeg = -zHalf * (1 - dirBlend);
+      const zPos = zHalf * (1 + dirBlend);
+      const zMid = (zNeg + zPos) * 0.5;
+      const zOrigin = 0;
 
       const unitProj = (x3, y3, z3) => {
         const rx = x3 * cosY - y3 * sinY;
@@ -573,33 +621,17 @@ export default function Module6_EulerSignals({
         };
       };
 
-      // Exact 8-corner bounding box auto-fit so circle & helix fill unobstructed screen
-      let minPx = Infinity;
-      let maxPx = -Infinity;
-      let minPy = Infinity;
-      let maxPy = -Infinity;
-      const xBounds = [tFront - 0.14, tBack + 0.34];
-      const yzBounds = [-wallExtent, wallExtent];
-      for (const xb of xBounds) {
-        for (const yb of yzBounds) {
-          for (const zb of yzBounds) {
-            const u = unitProj(xb, yb, zb);
-            if (u.px < minPx) minPx = u.px;
-            if (u.px > maxPx) maxPx = u.px;
-            if (u.py < minPy) minPy = u.py;
-            if (u.py > maxPy) maxPy = u.py;
-          }
-        }
-      }
-
-      const spanX = Math.max(0.5, maxPx - minPx);
-      const spanY = Math.max(0.5, maxPy - minPy);
-      const baseScale = Math.min(availW / spanX, availH / spanY) * 0.96 * camZoom;
-      const centerX = padX + availW * 0.5 - ((minPx + maxPx) * 0.5) * baseScale;
-      const centerY = topSafe + availH * 0.5 - ((minPy + maxPy) * 0.5) * baseScale;
+      // Strictly rotation-invariant scale so rotating Yaw/Pitch NEVER changes visual size
+      const refHalfX = inFs ? baseZHalf * 1.05 : baseZHalf + 0.2;
+      const refRadius = 1.42;
+      const refSpanX = 2 * Math.hypot(refHalfX, refRadius);
+      const refSpanY = 2 * (refRadius * 1.45);
+      const baseScale = Math.min(availW / refSpanX, availH / refSpanY) * 0.96 * camZoom;
+      const centerX = padX + availW * 0.5 + pan3D.x;
+      const centerY = topSafe + availH * 0.5 + pan3D.y;
 
       const project = (x3, y3, z3) => {
-        const u = unitProj(x3, y3, z3);
+        const u = unitProj(x3 - zMid, y3, z3);
         return {
           x: centerX + u.px * baseScale,
           y: centerY + u.py * baseScale,
@@ -607,14 +639,18 @@ export default function Module6_EulerSignals({
         };
       };
 
+      // Helper for z(t) = a * t spanning the full outward helix direction
+      const zAtFrac = (frac) => axialRate * frac * totalZLength;
+      const zEnd = zAtFrac(1.0);
+
       // 1. Optional 3D Coordinate Frame & Compact Floor/Wall Projection Planes
       if (show3DAxesBox) {
-        // Floor plane (Cosine projection plane at z3 = -wallExtent)
-        const f1 = project(tFront, -wallExtent, -wallExtent);
-        const f2 = project(tBack, -wallExtent, -wallExtent);
-        const f3 = project(tBack, wallExtent, -wallExtent);
-        const f4 = project(tFront, wallExtent, -wallExtent);
-        ctx.fillStyle = 'rgba(200, 90, 50, 0.045)';
+        // Floor plane (Cosine x(t) projection plane at y_im = -wallExtent)
+        const f1 = project(zNeg, -wallExtent, -wallExtent);
+        const f2 = project(zPos, -wallExtent, -wallExtent);
+        const f3 = project(zPos, wallExtent, -wallExtent);
+        const f4 = project(zNeg, wallExtent, -wallExtent);
+        ctx.fillStyle = isDark ? 'rgba(226, 115, 74, 0.06)' : 'rgba(200, 90, 50, 0.045)';
         ctx.beginPath();
         ctx.moveTo(f1.x, f1.y);
         ctx.lineTo(f2.x, f2.y);
@@ -622,16 +658,16 @@ export default function Module6_EulerSignals({
         ctx.lineTo(f4.x, f4.y);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = 'rgba(200, 90, 50, 0.28)';
+        ctx.strokeStyle = isDark ? 'rgba(226, 115, 74, 0.34)' : 'rgba(200, 90, 50, 0.28)';
         ctx.lineWidth = 1;
         ctx.stroke();
 
-        // Back Wall plane (Sine / ±Im projection plane at y3 = -wallExtent)
-        const w1 = project(tFront, -wallExtent, -wallExtent);
-        const w2 = project(tBack, -wallExtent, -wallExtent);
-        const w3 = project(tBack, -wallExtent, wallExtent);
-        const w4 = project(tFront, -wallExtent, wallExtent);
-        ctx.fillStyle = 'rgba(59, 103, 128, 0.045)';
+        // Back Wall plane (Sine y(t) projection plane at x_re = -wallExtent)
+        const w1 = project(zNeg, -wallExtent, -wallExtent);
+        const w2 = project(zPos, -wallExtent, -wallExtent);
+        const w3 = project(zPos, -wallExtent, wallExtent);
+        const w4 = project(zNeg, -wallExtent, wallExtent);
+        ctx.fillStyle = isDark ? 'rgba(108, 166, 196, 0.06)' : 'rgba(59, 103, 128, 0.045)';
         ctx.beginPath();
         ctx.moveTo(w1.x, w1.y);
         ctx.lineTo(w2.x, w2.y);
@@ -639,34 +675,57 @@ export default function Module6_EulerSignals({
         ctx.lineTo(w4.x, w4.y);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = 'rgba(59, 103, 128, 0.28)';
+        ctx.strokeStyle = isDark ? 'rgba(108, 166, 196, 0.34)' : 'rgba(59, 103, 128, 0.28)';
         ctx.lineWidth = 1;
         ctx.stroke();
 
-        // Central Time Axis (y3 = 0, z3 = 0)
-        const tA = project(tFront - 0.1, 0, 0);
-        const tB = project(tBack + 0.14, 0, 0);
-        ctx.strokeStyle = '#8A8882';
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash([4, 4]);
+        // Subtle z = 0 reference slice lines on Floor & Wall
+        const f0A = project(zOrigin, -wallExtent, -wallExtent);
+        const f0B = project(zOrigin, wallExtent, -wallExtent);
+        const w0B = project(zOrigin, -wallExtent, wallExtent);
+        ctx.strokeStyle = isDark ? 'rgba(148, 144, 134, 0.28)' : 'rgba(117, 115, 110, 0.28)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
         ctx.beginPath();
-        ctx.moveTo(tA.x, tA.y);
-        ctx.lineTo(tB.x, tB.y);
+        ctx.moveTo(f0A.x, f0A.y);
+        ctx.lineTo(f0B.x, f0B.y);
+        ctx.moveTo(f0A.x, f0A.y);
+        ctx.lineTo(w0B.x, w0B.y);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.fillStyle = '#585651';
+        // Central Z-Axis line running along active [zNeg, zPos] range
+        const zA = project(zNeg - 0.14, 0, 0);
+        const zB = project(zPos + 0.14, 0, 0);
+        ctx.strokeStyle = ct.axisMuted;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(zA.x, zA.y);
+        ctx.lineTo(zB.x, zB.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = ct.inkSecondary;
         ctx.font = '600 11px "JetBrains Mono", monospace';
-        ctx.fillText('Time / Phase', tB.x + 5, tB.y + 4);
+        if (zNeg < -0.1) {
+          ctx.textAlign = 'right';
+          ctx.fillText(axialRate < -0.01 ? '−Z (z = at)' : '−Z', zA.x - 5, zA.y + 4);
+        }
+        if (zPos > 0.1) {
+          ctx.textAlign = 'left';
+          ctx.fillText(axialRate > 0.01 ? '+Z (z = at)' : '+Z', zB.x + 5, zB.y + 4);
+        }
+        ctx.textAlign = 'left';
       }
 
-      // 2. Front Complex Plane Unit Circle & Axes at x3 = tFront
-      const reNeg = project(tFront, -wallExtent, 0);
-      const rePos = project(tFront, wallExtent, 0);
-      const imNeg = project(tFront, 0, -wallExtent);
-      const imPos = project(tFront, 0, wallExtent);
+      // 2. XY Complex Plane Axes & Constant-Radius Reference Circle at z = 0
+      const reNeg = project(zOrigin, -wallExtent, 0);
+      const rePos = project(zOrigin, wallExtent, 0);
+      const imNeg = project(zOrigin, 0, -wallExtent);
+      const imPos = project(zOrigin, 0, wallExtent);
 
-      ctx.strokeStyle = '#585651';
+      ctx.strokeStyle = ct.axis;
       ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(reNeg.x, reNeg.y);
@@ -675,35 +734,41 @@ export default function Module6_EulerSignals({
       ctx.lineTo(imPos.x, imPos.y);
       ctx.stroke();
 
-      ctx.fillStyle = '#1A1917';
+      ctx.fillStyle = ct.ink;
       ctx.font = '700 11px "JetBrains Mono", monospace';
-      ctx.fillText('+Re', rePos.x + 5, rePos.y + 3);
-      ctx.fillText('+j·Im', imPos.x + 5, imPos.y - 4);
+      ctx.fillText('x = Re', rePos.x + 5, rePos.y + 3);
+      ctx.fillText('y = j·Im', imPos.x + 5, imPos.y - 4);
 
-      // Outer reference circle of radius |z| = amplitude
-      ctx.strokeStyle = show3DNegHelix ? 'rgba(138, 136, 130, 0.35)' : 'rgba(138, 136, 130, 0.6)';
+      // Constant-radius reference circle of radius A = amplitude in XY plane (z = 0)
+      ctx.strokeStyle = show3DNegHelix
+        ? isDark
+          ? 'rgba(148, 144, 134, 0.35)'
+          : 'rgba(138, 136, 130, 0.35)'
+        : isDark
+        ? 'rgba(148, 144, 134, 0.65)'
+        : 'rgba(138, 136, 130, 0.65)';
       ctx.lineWidth = 1.3;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       for (let i = 0; i <= 72; i++) {
         const a = (i / 72) * 2 * Math.PI;
-        const pt = project(tFront, amplitude * Math.cos(a), amplitude * Math.sin(a));
+        const pt = project(zOrigin, amplitude * Math.cos(a), amplitude * Math.sin(a));
         if (i === 0) ctx.moveTo(pt.x, pt.y);
         else ctx.lineTo(pt.x, pt.y);
       }
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Inner half-amplitude orbit circle (r/2) when ±ω Superposition 3D mode is active
+      // Inner half-amplitude orbit circle (A/2) when ±ω Superposition 3D mode is active
       const halfA = amplitude * 0.5;
       if (show3DNegHelix) {
-        ctx.strokeStyle = 'rgba(138, 136, 130, 0.65)';
+        ctx.strokeStyle = isDark ? 'rgba(148, 144, 134, 0.65)' : 'rgba(138, 136, 130, 0.65)';
         ctx.lineWidth = 1.3;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
         for (let i = 0; i <= 72; i++) {
           const a = (i / 72) * 2 * Math.PI;
-          const pt = project(tFront, halfA * Math.cos(a), halfA * Math.sin(a));
+          const pt = project(zOrigin, halfA * Math.cos(a), halfA * Math.sin(a));
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
         }
@@ -711,76 +776,103 @@ export default function Module6_EulerSignals({
         ctx.setLineDash([]);
       }
 
-      // 3. Sample Helices & Projections
+      // 3. Sample Constant-Radius Helices & Projections: x(t) = A cos(ωt), y(t) = A sin(ωt), z(t) = a t
       const steps = Math.round(110 * helixTurns);
       const totalRad = helixTurns * 2 * Math.PI;
-      const origin3D = project(tFront, 0, 0);
+      const origin3D = project(zOrigin, 0, 0);
 
       if (!show3DNegHelix) {
         // =====================================================================
-        // 3D SUB-MODE A: EULER'S IDENTITY HELIX e^(+jωt)
+        // 3D SUB-MODE A: PARAMETRIC EULER HELIX (x=A cos ωt, y=A sin ωt, z=at)
         // =====================================================================
         if (show3DCosWall) {
-          ctx.strokeStyle = '#C85A32';
+          ctx.strokeStyle = ct.terracotta;
           ctx.lineWidth = 2.4;
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
-            const x3 = tFront + frac * (tBack - tFront);
+            const zCoord = zAtFrac(frac);
             const ang = thetaRad - frac * totalRad;
-            const pt = project(x3, amplitude * Math.cos(ang), -wallExtent);
+            const pt = project(zCoord, amplitude * Math.cos(ang), -wallExtent);
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
           ctx.stroke();
 
-          const floorLabelPt = project(tBack, 0, -wallExtent);
-          ctx.fillStyle = '#C85A32';
+          const floorLabelPt = project(axialRate >= 0 ? zPos : zNeg, 0, -wallExtent);
+          ctx.fillStyle = ct.terracotta;
           ctx.font = '700 10.5px "JetBrains Mono", monospace';
-          ctx.fillText('cos(ωt) Floor', floorLabelPt.x + 6, floorLabelPt.y + 12);
+          ctx.textAlign = axialRate < 0 ? 'right' : 'left';
+          ctx.fillText('x(t) = A·cos(ωt)', floorLabelPt.x + (axialRate < 0 ? -6 : 6), floorLabelPt.y + 12);
+          ctx.textAlign = 'left';
         }
 
         if (show3DSinWall) {
-          ctx.strokeStyle = '#3B6780';
+          ctx.strokeStyle = ct.slateBlue;
           ctx.lineWidth = 2.4;
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
-            const x3 = tFront + frac * (tBack - tFront);
+            const zCoord = zAtFrac(frac);
             const ang = thetaRad - frac * totalRad;
-            const pt = project(x3, -wallExtent, amplitude * Math.sin(ang));
+            const pt = project(zCoord, -wallExtent, amplitude * Math.sin(ang));
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
           ctx.stroke();
 
-          const wallLabelPt = project(tBack, -wallExtent, amplitude * 0.9);
-          ctx.fillStyle = '#3B6780';
+          const wallLabelPt = project(axialRate >= 0 ? zPos : zNeg, -wallExtent, amplitude * 0.9);
+          ctx.fillStyle = ct.slateBlue;
           ctx.font = '700 10.5px "JetBrains Mono", monospace';
-          ctx.fillText('sin(ωt) Wall', wallLabelPt.x + 6, wallLabelPt.y - 6);
+          ctx.textAlign = axialRate < 0 ? 'right' : 'left';
+          ctx.fillText('y(t) = A·sin(ωt)', wallLabelPt.x + (axialRate < 0 ? -6 : 6), wallLabelPt.y - 6);
+          ctx.textAlign = 'left';
         }
 
-        // Primary 3D Complex Helix e^(+jωt)
-        ctx.strokeStyle = '#1A1917';
+        // Primary 3D Constant-Radius Helix
+        ctx.strokeStyle = ct.ink;
         ctx.lineWidth = 3.2;
         ctx.beginPath();
         for (let i = 0; i <= steps; i++) {
           const frac = i / steps;
-          const x3 = tFront + frac * (tBack - tFront);
+          const zCoord = zAtFrac(frac);
           const ang = thetaRad - frac * totalRad;
-          const pt = project(x3, amplitude * Math.cos(ang), amplitude * Math.sin(ang));
+          const pt = project(zCoord, amplitude * Math.cos(ang), amplitude * Math.sin(ang));
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
         }
         ctx.stroke();
 
-        // Front Rotating Phasor & Drop-Lines
-        const tip3D = project(tFront, realPart, imagPart);
-        const floorDrop = project(tFront, realPart, -wallExtent);
-        const wallDrop = project(tFront, -wallExtent, imagPart);
+        // Subtle terminal ring & end point when a != 0 so axial extension is crisp
+        if (Math.abs(axialRate) > 0.01) {
+          ctx.strokeStyle = isDark ? 'rgba(148, 144, 134, 0.32)' : 'rgba(138, 136, 130, 0.32)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          for (let i = 0; i <= 48; i++) {
+            const a = (i / 48) * 2 * Math.PI;
+            const pt = project(zEnd, amplitude * Math.cos(a), amplitude * Math.sin(a));
+            if (i === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const endAng = thetaRad - totalRad;
+          const endTip = project(zEnd, amplitude * Math.cos(endAng), amplitude * Math.sin(endAng));
+          ctx.fillStyle = ct.ink;
+          ctx.beginPath();
+          ctx.arc(endTip.x, endTip.y, 4, 0, 2 * Math.PI);
+          ctx.fill();
+        }
+
+        // Rotating Phasor & Drop-Lines in the z = 0 XY plane
+        const tip3D = project(zOrigin, realPart, imagPart);
+        const floorDrop = project(zOrigin, realPart, -wallExtent);
+        const wallDrop = project(zOrigin, -wallExtent, imagPart);
 
         if (show3DCosWall) {
-          ctx.strokeStyle = '#C85A32';
+          ctx.strokeStyle = ct.terracotta;
           ctx.lineWidth = 1.5;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
@@ -789,14 +881,14 @@ export default function Module6_EulerSignals({
           ctx.stroke();
           ctx.setLineDash([]);
 
-          ctx.fillStyle = '#C85A32';
+          ctx.fillStyle = ct.terracotta;
           ctx.beginPath();
           ctx.arc(floorDrop.x, floorDrop.y, 4.5, 0, 2 * Math.PI);
           ctx.fill();
         }
 
         if (show3DSinWall) {
-          ctx.strokeStyle = '#3B6780';
+          ctx.strokeStyle = ct.slateBlue;
           ctx.lineWidth = 1.5;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
@@ -805,21 +897,21 @@ export default function Module6_EulerSignals({
           ctx.stroke();
           ctx.setLineDash([]);
 
-          ctx.fillStyle = '#3B6780';
+          ctx.fillStyle = ct.slateBlue;
           ctx.beginPath();
           ctx.arc(wallDrop.x, wallDrop.y, 4.5, 0, 2 * Math.PI);
           ctx.fill();
         }
 
-        ctx.strokeStyle = '#C85A32';
+        ctx.strokeStyle = ct.terracotta;
         ctx.lineWidth = 3.2;
         ctx.beginPath();
         ctx.moveTo(origin3D.x, origin3D.y);
         ctx.lineTo(tip3D.x, tip3D.y);
         ctx.stroke();
 
-        ctx.fillStyle = '#C85A32';
-        ctx.strokeStyle = '#FFFFFF';
+        ctx.fillStyle = ct.terracotta;
+        ctx.strokeStyle = ct.halo;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(tip3D.x, tip3D.y, 6.5, 0, 2 * Math.PI);
@@ -848,17 +940,17 @@ export default function Module6_EulerSignals({
           };
         };
 
-        // Optional floor projection of combined Real Sum (z3 = -wallExtent)
+        // Optional floor projection of combined Real Sum (y_im = -wallExtent)
         if (show3DCosWall) {
-          ctx.strokeStyle = 'rgba(30, 123, 86, 0.55)';
+          ctx.strokeStyle = isDark ? 'rgba(52, 211, 153, 0.6)' : 'rgba(30, 123, 86, 0.55)';
           ctx.lineWidth = 2.0;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
-            const x3 = tFront + frac * (tBack - tFront);
+            const zCoord = zAtFrac(frac);
             const s = sampleAtAngle(thetaRad - frac * totalRad);
-            const pt = project(x3, s.sumRe, -wallExtent);
+            const pt = project(zCoord, s.sumRe, -wallExtent);
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
@@ -866,29 +958,29 @@ export default function Module6_EulerSignals({
           ctx.setLineDash([]);
         }
 
-        // Optional side-wall projection of cancelling ±Im components (y3 = -wallExtent)
+        // Optional side-wall projection of cancelling ±Im components (x_re = -wallExtent)
         if (show3DSinWall) {
-          ctx.strokeStyle = 'rgba(200, 90, 50, 0.45)';
+          ctx.strokeStyle = isDark ? 'rgba(226, 115, 74, 0.55)' : 'rgba(200, 90, 50, 0.45)';
           ctx.lineWidth = 1.6;
           ctx.setLineDash([3, 3]);
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
-            const x3 = tFront + frac * (tBack - tFront);
+            const zCoord = zAtFrac(frac);
             const s = sampleAtAngle(thetaRad - frac * totalRad);
-            const pt = project(x3, -wallExtent, s.pIm);
+            const pt = project(zCoord, -wallExtent, s.pIm);
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
           ctx.stroke();
 
-          ctx.strokeStyle = 'rgba(59, 103, 128, 0.45)';
+          ctx.strokeStyle = isDark ? 'rgba(108, 166, 196, 0.55)' : 'rgba(59, 103, 128, 0.45)';
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
-            const x3 = tFront + frac * (tBack - tFront);
+            const zCoord = zAtFrac(frac);
             const s = sampleAtAngle(thetaRad - frac * totalRad);
-            const pt = project(x3, -wallExtent, s.mIm);
+            const pt = project(zCoord, -wallExtent, s.mIm);
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
@@ -898,15 +990,15 @@ export default function Module6_EulerSignals({
 
         // Periodic cancellation cross-links between +ω and −ω helices across Im = 0
         const rungStride = Math.max(8, Math.round(steps / (14 * helixTurns)));
-        ctx.strokeStyle = 'rgba(117, 115, 110, 0.35)';
+        ctx.strokeStyle = isDark ? 'rgba(148, 144, 134, 0.35)' : 'rgba(117, 115, 110, 0.35)';
         ctx.lineWidth = 1.0;
         ctx.setLineDash([2, 2]);
         for (let i = 0; i <= steps; i += rungStride) {
           const frac = i / steps;
-          const x3 = tFront + frac * (tBack - tFront);
+          const zCoord = zAtFrac(frac);
           const s = sampleAtAngle(thetaRad - frac * totalRad);
-          const pA = project(x3, s.pRe, s.pIm);
-          const pB = project(x3, s.mRe, s.mIm);
+          const pA = project(zCoord, s.pRe, s.pIm);
+          const pB = project(zCoord, s.mRe, s.mIm);
           ctx.beginPath();
           ctx.moveTo(pA.x, pA.y);
           ctx.lineTo(pB.x, pB.y);
@@ -915,64 +1007,67 @@ export default function Module6_EulerSignals({
         ctx.setLineDash([]);
 
         // Negative frequency helix (A/2)·e^(-jωt)
-        ctx.strokeStyle = '#3B6780';
+        ctx.strokeStyle = ct.slateBlue;
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         for (let i = 0; i <= steps; i++) {
           const frac = i / steps;
-          const x3 = tFront + frac * (tBack - tFront);
+          const zCoord = zAtFrac(frac);
           const s = sampleAtAngle(thetaRad - frac * totalRad);
-          const pt = project(x3, s.mRe, s.mIm);
+          const pt = project(zCoord, s.mRe, s.mIm);
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
         }
         ctx.stroke();
 
         // Positive frequency helix (A/2)·e^(+jωt)
-        ctx.strokeStyle = '#C85A32';
+        ctx.strokeStyle = ct.terracotta;
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         for (let i = 0; i <= steps; i++) {
           const frac = i / steps;
-          const x3 = tFront + frac * (tBack - tFront);
+          const zCoord = zAtFrac(frac);
           const s = sampleAtAngle(thetaRad - frac * totalRad);
-          const pt = project(x3, s.pRe, s.pIm);
+          const pt = project(zCoord, s.pRe, s.pIm);
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
         }
         ctx.stroke();
 
-        // Combined Pure Real Sum Wave in the Im = 0 plane (z3 = 0)
-        ctx.strokeStyle = '#1E7B56';
+        // Combined Pure Real Sum Wave in the Im = 0 plane
+        const sumGreen = isDark ? '#34B884' : '#1E7B56';
+        ctx.strokeStyle = sumGreen;
         ctx.lineWidth = 3.2;
         ctx.beginPath();
         for (let i = 0; i <= steps; i++) {
           const frac = i / steps;
-          const x3 = tFront + frac * (tBack - tFront);
+          const zCoord = zAtFrac(frac);
           const s = sampleAtAngle(thetaRad - frac * totalRad);
-          const pt = project(x3, s.sumRe, 0);
+          const pt = project(zCoord, s.sumRe, 0);
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
         }
         ctx.stroke();
 
-        const sumLabelPt = project(tBack, 0, 0);
-        ctx.fillStyle = '#1E7B56';
+        const sumLabelPt = project(axialRate >= 0 ? zPos : zNeg, 0, 0);
+        ctx.fillStyle = sumGreen;
         ctx.font = '700 10.5px "JetBrains Mono", monospace';
+        ctx.textAlign = axialRate < 0 ? 'right' : 'left';
         ctx.fillText(
           synthesisTarget === 'cosine' ? 'Real Sum cos(ωt)' : 'Real Sum sin(ωt)',
-          sumLabelPt.x + 5,
+          sumLabelPt.x + (axialRate < 0 ? -5 : 5),
           sumLabelPt.y - 8
         );
+        ctx.textAlign = 'left';
 
-        // Front slice vectors (+ω, −ω, parallelogram, & Emerald Real Sum)
+        // Front slice vectors at z = 0 (+ω, −ω, parallelogram, & Emerald Real Sum)
         const nowSample = sampleAtAngle(thetaRad);
-        const vp3D = project(tFront, nowSample.pRe, nowSample.pIm);
-        const vm3D = project(tFront, nowSample.mRe, nowSample.mIm);
-        const sum3D = project(tFront, nowSample.sumRe, 0);
+        const vp3D = project(zOrigin, nowSample.pRe, nowSample.pIm);
+        const vm3D = project(zOrigin, nowSample.mRe, nowSample.mIm);
+        const sum3D = project(zOrigin, nowSample.sumRe, 0);
 
         // Parallelogram legs & cancellation line
-        ctx.strokeStyle = 'rgba(117, 115, 110, 0.5)';
+        ctx.strokeStyle = isDark ? 'rgba(148, 144, 134, 0.5)' : 'rgba(117, 115, 110, 0.5)';
         ctx.lineWidth = 1.2;
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
@@ -986,8 +1081,8 @@ export default function Module6_EulerSignals({
         ctx.setLineDash([]);
 
         if (show3DCosWall) {
-          const floorDropSum = project(tFront, nowSample.sumRe, -wallExtent);
-          ctx.strokeStyle = '#1E7B56';
+          const floorDropSum = project(zOrigin, nowSample.sumRe, -wallExtent);
+          ctx.strokeStyle = sumGreen;
           ctx.lineWidth = 1.3;
           ctx.setLineDash([3, 3]);
           ctx.beginPath();
@@ -998,38 +1093,38 @@ export default function Module6_EulerSignals({
         }
 
         // +ω front vector
-        ctx.strokeStyle = '#C85A32';
+        ctx.strokeStyle = ct.terracotta;
         ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.moveTo(origin3D.x, origin3D.y);
         ctx.lineTo(vp3D.x, vp3D.y);
         ctx.stroke();
-        ctx.fillStyle = '#C85A32';
+        ctx.fillStyle = ct.terracotta;
         ctx.beginPath();
         ctx.arc(vp3D.x, vp3D.y, 4.5, 0, 2 * Math.PI);
         ctx.fill();
 
         // −ω front vector
-        ctx.strokeStyle = '#3B6780';
+        ctx.strokeStyle = ct.slateBlue;
         ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.moveTo(origin3D.x, origin3D.y);
         ctx.lineTo(vm3D.x, vm3D.y);
         ctx.stroke();
-        ctx.fillStyle = '#3B6780';
+        ctx.fillStyle = ct.slateBlue;
         ctx.beginPath();
         ctx.arc(vm3D.x, vm3D.y, 4.5, 0, 2 * Math.PI);
         ctx.fill();
 
         // Combined Emerald Real Sum vector on Real axis
-        ctx.strokeStyle = '#1E7B56';
+        ctx.strokeStyle = sumGreen;
         ctx.lineWidth = 3.6;
         ctx.beginPath();
         ctx.moveTo(origin3D.x, origin3D.y);
         ctx.lineTo(sum3D.x, sum3D.y);
         ctx.stroke();
-        ctx.fillStyle = '#1E7B56';
-        ctx.strokeStyle = '#FFFFFF';
+        ctx.fillStyle = sumGreen;
+        ctx.strokeStyle = ct.halo;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(sum3D.x, sum3D.y, 6, 0, 2 * Math.PI);
@@ -1040,11 +1135,15 @@ export default function Module6_EulerSignals({
       ctx.restore();
     },
     [
+      isDark,
       isGridVisible,
       camYaw,
       camPitch,
       camZoom,
+      pan3D,
       helixTurns,
+      axialRate,
+      helixOutwardSpan,
       amplitude,
       thetaRad,
       realPart,
@@ -1121,46 +1220,62 @@ export default function Module6_EulerSignals({
               : 'rounded-md border border-[#E6E4DD] h-[480px] sm:h-[550px]'
           }`}
         >
-          {/* Top 3D Sub-Mode Switcher + Camera Quick Presets Bar */}
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-3 pt-2.5 pointer-events-none">
-            <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          {/* Top 3D Sub-Mode Switcher + Camera Quick Presets Bar (Strictly single-line in fullscreen) */}
+          <div
+            className={`relative z-10 flex items-center justify-between pointer-events-none ${
+              inFullscreen
+                ? 'flex-nowrap gap-1.5 px-2.5 pt-2 overflow-x-auto whitespace-nowrap'
+                : 'flex-wrap gap-2 px-3 pt-2.5'
+            }`}
+          >
+            <div
+              className={`pointer-events-auto flex items-center ${
+                inFullscreen ? 'flex-nowrap gap-1.5 shrink-0' : 'flex-wrap gap-2'
+              }`}
+            >
               {/* Dual 3D View Switcher: Euler vs ±ω Frequencies */}
               <div
-                className="inline-flex items-center bg-white/95 backdrop-blur-xs border border-[#E6E4DD] rounded-md p-1 shadow-2xs text-[11px] font-mono"
+                className={`inline-flex flex-nowrap items-center bg-white/95 backdrop-blur-xs border border-[#E6E4DD] rounded-md shadow-2xs text-[11px] font-mono shrink-0 ${
+                  inFullscreen ? 'p-0.5' : 'p-1'
+                }`}
                 role="group"
                 aria-label="3D view model selector"
               >
                 <button
                   type="button"
                   onClick={() => setShow3DNegHelix(false)}
-                  className={`px-2 py-1 rounded font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`${inFullscreen ? 'px-1.5 py-0.5' : 'px-2 py-1'} rounded font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     !show3DNegHelix
                       ? 'bg-[#C85A32] text-white'
                       : 'text-[#585651] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
                   }`}
                 >
-                  Euler 3D (e^jωt)
+                  {inFullscreen ? 'Euler 3D (z=at)' : 'Euler 3D (z = at)'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShow3DNegHelix(true)}
-                  className={`px-2 py-1 rounded font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`${inFullscreen ? 'px-1.5 py-0.5' : 'px-2 py-1'} rounded font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     show3DNegHelix
                       ? 'bg-[#1E7B56] text-white'
                       : 'text-[#585651] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
                   }`}
                 >
-                  ±ω Frequencies 3D
+                  {inFullscreen ? '±ω 3D' : '±ω Frequencies 3D'}
                 </button>
               </div>
 
               {/* Camera Angle Presets */}
-              <div className="inline-flex flex-wrap items-center gap-1 bg-white/95 backdrop-blur-xs border border-[#E6E4DD] rounded-md p-1 shadow-2xs text-[11px] font-mono">
+              <div
+                className={`inline-flex items-center bg-white/95 backdrop-blur-xs border border-[#E6E4DD] rounded-md shadow-2xs text-[11px] font-mono shrink-0 ${
+                  inFullscreen ? 'flex-nowrap gap-0.5 p-0.5 whitespace-nowrap' : 'flex-wrap gap-1 p-1'
+                }`}
+              >
                 {[
-                  { label: 'Isometric 3D', yaw: 35, pitch: 22 },
-                  { label: 'Front (Circle)', yaw: 270, pitch: 0 },
-                  { label: 'Top (Cosine)', yaw: 0, pitch: 90 },
-                  { label: 'Side (Sine)', yaw: 0, pitch: 0 },
+                  { label: 'Isometric 3D', shortLabel: 'Iso', yaw: 35, pitch: 22 },
+                  { label: 'Front (Circle)', shortLabel: 'Front', yaw: 270, pitch: 0 },
+                  { label: 'Top (Cosine)', shortLabel: 'Top', yaw: 0, pitch: 90 },
+                  { label: 'Side (Sine)', shortLabel: 'Side', yaw: 0, pitch: 0 },
                 ].map((preset) => (
                   <button
                     key={preset.label}
@@ -1169,33 +1284,111 @@ export default function Module6_EulerSignals({
                       setCamYaw(preset.yaw);
                       setCamPitch(preset.pitch);
                     }}
-                    className={`px-2 py-1 rounded font-semibold transition-colors cursor-pointer ${
+                    title={preset.label}
+                    className={`${inFullscreen ? 'px-1.5 py-0.5' : 'px-2 py-1'} rounded font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       Math.abs(camYaw - preset.yaw) <= 2 && Math.abs(camPitch - preset.pitch) <= 2
                         ? 'bg-[#1A1917] text-white'
                         : 'text-[#585651] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
                     }`}
                   >
-                    {preset.label}
+                    {inFullscreen ? preset.shortLabel : preset.label}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="pointer-events-auto text-[11px] font-mono text-[#585651] bg-white/95 backdrop-blur-xs border border-[#E6E4DD] rounded px-2.5 py-1 shadow-2xs">
-              Drag to orbit · Scroll to zoom · Yaw {Math.round(camYaw)}° · Pitch {Math.round(camPitch)}°
+            <div
+              className={`pointer-events-auto flex items-center gap-1.5 ${
+                inFullscreen ? 'flex-nowrap shrink-0' : 'flex-wrap'
+              }`}
+            >
+              {/* Rotate vs Drag (Move Signal) Tool Toggle */}
+              <div
+                className="inline-flex flex-nowrap items-center bg-white/95 backdrop-blur-xs border border-[#E6E4DD] rounded-md p-0.5 shadow-2xs text-[11px] font-mono shrink-0"
+                role="group"
+                aria-label="3D interaction tool"
+              >
+                <button
+                  type="button"
+                  onClick={() => setInteraction3DMode('rotate')}
+                  className={`inline-flex items-center gap-1 ${inFullscreen ? 'px-1.5 py-0.5' : 'px-2 py-1'} rounded font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    interaction3DMode === 'rotate'
+                      ? 'bg-[#1A1917] text-white'
+                      : 'text-[#585651] hover:text-[#1A1917]'
+                  }`}
+                  title="Left-drag rotates 3D helix (Right-drag or Shift+drag always pans)"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  <span>Rotate</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInteraction3DMode('drag')}
+                  className={`inline-flex items-center gap-1 ${inFullscreen ? 'px-1.5 py-0.5' : 'px-2 py-1'} rounded font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    interaction3DMode === 'drag'
+                      ? 'bg-[#C85A32] text-white'
+                      : 'text-[#585651] hover:text-[#1A1917]'
+                  }`}
+                  title="Left-drag moves 3D signal across viewport"
+                >
+                  <Move className="w-3 h-3" />
+                  <span>{inFullscreen ? 'Drag' : 'Drag Signal'}</span>
+                </button>
+                {(pan3D.x !== 0 || pan3D.y !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setPan3D({ x: 0, y: 0 })}
+                    className={`${inFullscreen ? 'px-1.5 py-0.5' : 'px-2 py-1'} rounded font-semibold text-[#C85A32] hover:bg-[#FBF4F0] cursor-pointer whitespace-nowrap`}
+                    title="Re-center 3D signal"
+                  >
+                    Center
+                  </button>
+                )}
+              </div>
+
+              <div
+                className={`text-[11px] font-mono text-[#585651] bg-white/95 backdrop-blur-xs border border-[#E6E4DD] rounded shadow-2xs whitespace-nowrap shrink-0 ${
+                  inFullscreen ? 'px-2 py-0.5' : 'px-2.5 py-1'
+                }`}
+                title={
+                  interaction3DMode === 'drag'
+                    ? 'Drag to move · Alt+Drag to rotate'
+                    : 'Drag to rotate · Shift/Right-drag to move'
+                }
+              >
+                {inFullscreen
+                  ? `Yaw ${Math.round(camYaw)}° · Pitch ${Math.round(camPitch)}°`
+                  : `${
+                      interaction3DMode === 'drag'
+                        ? 'Drag to move · Alt+Drag to rotate'
+                        : 'Drag to rotate · Shift/Right-drag to move'
+                    } · Yaw ${Math.round(camYaw)}° · Pitch ${Math.round(camPitch)}°`}
+              </div>
             </div>
           </div>
 
           {/* 3D Interactive Canvas */}
           <div
-            className="flex-1 min-h-0 w-full relative cursor-grab active:cursor-grabbing"
+            className={`flex-1 min-h-0 w-full relative select-none touch-none ${
+              interaction3DMode === 'drag' ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
+            }`}
+            onContextMenu={(e) => e.preventDefault()}
+            onDoubleClick={() => setPan3D({ x: 0, y: 0 })}
             onPointerDown={(e) => {
+              const wantsPan =
+                e.button === 2 ||
+                e.button === 1 ||
+                e.shiftKey ||
+                (interaction3DMode === 'drag' && !e.altKey);
               isDragging3DRef.current = true;
               drag3DStartRef.current = {
                 x: e.clientX,
                 y: e.clientY,
                 yaw: camYaw,
                 pitch: camPitch,
+                panX: pan3D.x,
+                panY: pan3D.y,
+                action: wantsPan ? 'drag' : 'rotate',
               };
               e.currentTarget.setPointerCapture(e.pointerId);
             }}
@@ -1203,12 +1396,25 @@ export default function Module6_EulerSignals({
               if (!isDragging3DRef.current) return;
               const dx = e.clientX - drag3DStartRef.current.x;
               const dy = e.clientY - drag3DStartRef.current.y;
-              const nextYaw = (((drag3DStartRef.current.yaw + dx * 0.45) % 360) + 360) % 360;
-              const nextPitch = Math.max(-90, Math.min(90, drag3DStartRef.current.pitch + dy * 0.4));
-              setCamYaw(Math.round(nextYaw));
-              setCamPitch(Math.round(nextPitch));
+              if (drag3DStartRef.current.action === 'drag') {
+                setPan3D({
+                  x: Math.round(drag3DStartRef.current.panX + dx),
+                  y: Math.round(drag3DStartRef.current.panY + dy),
+                });
+              } else {
+                const nextYaw = (((drag3DStartRef.current.yaw + dx * 0.45) % 360) + 360) % 360;
+                const nextPitch = Math.max(-90, Math.min(90, drag3DStartRef.current.pitch + dy * 0.4));
+                setCamYaw(Math.round(nextYaw));
+                setCamPitch(Math.round(nextPitch));
+              }
             }}
             onPointerUp={(e) => {
+              isDragging3DRef.current = false;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }}
+            onPointerCancel={(e) => {
               isDragging3DRef.current = false;
               if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                 e.currentTarget.releasePointerCapture(e.pointerId);
@@ -1237,15 +1443,15 @@ export default function Module6_EulerSignals({
                   <>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#1A1917]">
                       <span className="w-3 h-1 bg-[#1A1917] inline-block rounded" />
-                      <span>3D Helix e^(+jωt)</span>
+                      <span>3D Helix (A·e^jωt, z = at)</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#C85A32]">
                       <span className="w-3 h-1 bg-[#C85A32] inline-block rounded" />
-                      <span>cos(ωt) Floor</span>
+                      <span>x(t) = A·cos(ωt) Floor</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#3B6780]">
                       <span className="w-3 h-1 bg-[#3B6780] inline-block rounded" />
-                      <span>sin(ωt) Wall</span>
+                      <span>y(t) = A·sin(ωt) Wall</span>
                     </span>
                   </>
                 ) : (
@@ -2258,21 +2464,25 @@ export default function Module6_EulerSignals({
     );
   };
 
-  // Shared Interactive Parameter Sliders
+  // Shared Interactive Parameter Sliders (Priority Major Controls)
   const renderParameterSliders = (compact = false) => (
-    <div className={`grid grid-cols-1 ${compact ? 'sm:grid-cols-3 gap-3' : 'sm:grid-cols-3 gap-4'}`}>
+    <div
+      className={`grid grid-cols-1 ${
+        compact ? 'sm:grid-cols-2 md:grid-cols-4 gap-2.5' : 'sm:grid-cols-2 lg:grid-cols-4 gap-4'
+      }`}
+    >
       <div>
-        <div className="flex items-center justify-between text-xs mb-1">
+        <div className="flex items-center justify-between text-xs mb-1 gap-1">
           <label
             htmlFor={compact ? 'fs-theta-slider' : 'theta-slider'}
-            className="font-semibold text-[#1A1917] inline-flex items-center gap-1"
+            className="font-semibold text-[#1A1917] inline-flex items-center gap-1 whitespace-nowrap"
             title="Instantaneous phase angle θ = ωt around the complex circle"
           >
-            <span>Phase Angle (θ)</span>
-            <HelpCircle className="w-3 h-3 text-[#8A8882]" />
+            <span>{compact ? 'Phase (θ)' : 'Phase Angle (θ)'}</span>
+            {!compact && <HelpCircle className="w-3 h-3 text-[#8A8882]" />}
           </label>
-          <span className="font-mono font-bold text-[#C85A32] tabular-nums">
-            {Math.round(thetaDeg)}° ({thetaRad.toFixed(2)} rad)
+          <span className="font-mono font-bold text-[#C85A32] tabular-nums whitespace-nowrap">
+            {Math.round(thetaDeg)}°{compact ? '' : ` (${thetaRad.toFixed(2)} rad)`}
           </span>
         </div>
         <input
@@ -2301,17 +2511,17 @@ export default function Module6_EulerSignals({
       </div>
 
       <div>
-        <div className="flex items-center justify-between text-xs mb-1">
+        <div className="flex items-center justify-between text-xs mb-1 gap-1">
           <label
             htmlFor={compact ? 'fs-omega-slider' : 'omega-slider'}
-            className="font-semibold text-[#1A1917] inline-flex items-center gap-1"
-            title="Rotation speed ω in radians per second (f = ω / 2π)"
+            className="font-semibold text-[#1A1917] inline-flex items-center gap-1 whitespace-nowrap"
+            title="Angular velocity ω in s = σ + jω (f = ω / 2π)"
           >
-            <span>Frequency (ω)</span>
-            <HelpCircle className="w-3 h-3 text-[#8A8882]" />
+            <span>{compact ? 'Freq (ω)' : 'Frequency (ω)'}</span>
+            {!compact && <HelpCircle className="w-3 h-3 text-[#8A8882]" />}
           </label>
-          <span className="font-mono font-bold text-[#1A1917] tabular-nums">
-            {omega.toFixed(1)} rad/s ({freqHz.toFixed(2)} Hz)
+          <span className="font-mono font-bold text-[#1A1917] tabular-nums whitespace-nowrap">
+            {omega.toFixed(1)} rad/s{compact ? '' : ` (${freqHz.toFixed(2)} Hz)`}
           </span>
         </div>
         <input
@@ -2334,16 +2544,69 @@ export default function Module6_EulerSignals({
       </div>
 
       <div>
-        <div className="flex items-center justify-between text-xs mb-1">
+        <div className="flex items-center justify-between text-xs mb-1 gap-1">
+          <label
+            htmlFor={compact ? 'fs-axial-slider' : 'axial-slider'}
+            className="font-semibold text-[#1A1917] inline-flex items-center gap-1 whitespace-nowrap"
+            title="Axial progression rate a in z(t) = a·t: positive extends along +Z, zero forms a flat XY circle, negative extends along −Z (constant radius A)"
+          >
+            <span>{compact ? 'Axial Rate (a)' : 'Axial Rate a (z = at)'}</span>
+            {!compact && <HelpCircle className="w-3 h-3 text-[#8A8882]" />}
+          </label>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              className={`font-mono font-bold tabular-nums ${
+                axialRate > 0.01
+                  ? 'text-[#C85A32]'
+                  : axialRate < -0.01
+                  ? 'text-[#3B6780]'
+                  : 'text-[#1A1917]'
+              }`}
+            >
+              {axialRate > 0 ? `+${axialRate.toFixed(2)}` : axialRate.toFixed(2)}
+            </span>
+            {Math.abs(axialRate) > 0.01 && (
+              <button
+                type="button"
+                onClick={() => setAxialRate(0.0)}
+                className="text-[10px] font-mono text-[#C85A32] hover:underline cursor-pointer"
+                title="Set a = 0 (flat circular rotation in XY plane)"
+              >
+                0
+              </button>
+            )}
+          </div>
+        </div>
+        <input
+          id={compact ? 'fs-axial-slider' : 'axial-slider'}
+          type="range"
+          min="-1.0"
+          max="1.0"
+          step="0.05"
+          value={axialRate}
+          onChange={(e) => setAxialRate(Number(e.target.value))}
+          className="w-full accent-[#C85A32] cursor-pointer"
+        />
+        {!compact && (
+          <div className="flex justify-between text-[10px] font-mono text-[#8A8882] mt-0.5">
+            <span>−1.0 (−Z)</span>
+            <span>0.0 (XY Circle)</span>
+            <span>+1.0 (+Z)</span>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between text-xs mb-1 gap-1">
           <label
             htmlFor={compact ? 'fs-amp-slider' : 'amp-slider'}
-            className="font-semibold text-[#1A1917] inline-flex items-center gap-1"
+            className="font-semibold text-[#1A1917] inline-flex items-center gap-1 whitespace-nowrap"
             title="Phasor length r = |z| (1.0 corresponds to the standard unit circle)"
           >
-            <span>Amplitude (|z| = r)</span>
-            <HelpCircle className="w-3 h-3 text-[#8A8882]" />
+            <span>{compact ? 'Amp (|z|)' : 'Amplitude (|z| = r)'}</span>
+            {!compact && <HelpCircle className="w-3 h-3 text-[#8A8882]" />}
           </label>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="font-mono font-bold text-[#1A1917] tabular-nums">
               {amplitude.toFixed(2)}
             </span>
@@ -2354,7 +2617,7 @@ export default function Module6_EulerSignals({
                 className="text-[10px] font-mono text-[#C85A32] hover:underline cursor-pointer"
                 title="Snap back to Unit Circle (r = 1.0)"
               >
-                Unit (1.0)
+                {compact ? '1.0' : 'Unit (1.0)'}
               </button>
             )}
           </div>
@@ -2386,8 +2649,8 @@ export default function Module6_EulerSignals({
     if (labMode === '3d') {
       return (
         <div className="pt-2 border-t border-[#E6E4DD] space-y-2.5 text-xs">
-          {/* 3D Camera Sliders */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {/* 3D Camera & Axial Geometry Sliders (a promoted to Major Controls above) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             <div>
               <div className="flex justify-between text-[11px] mb-0.5">
                 <span className="font-semibold text-[#1A1917]">Yaw (Azimuth)</span>
@@ -2448,6 +2711,22 @@ export default function Module6_EulerSignals({
                 step="0.5"
                 value={helixTurns}
                 onChange={(e) => setHelixTurns(Number(e.target.value))}
+                className="w-full accent-[#C85A32] cursor-pointer"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-[11px] mb-0.5" title="Scales the Z-axis length [-Z, +Z]">
+                <span className="font-semibold text-[#1A1917]">Z-Axis Length</span>
+                <span className="font-mono text-[#1A1917] tabular-nums">{helixOutwardSpan.toFixed(2)}×</span>
+              </div>
+              <input
+                type="range"
+                min="0.6"
+                max="2.4"
+                step="0.05"
+                value={helixOutwardSpan}
+                onChange={(e) => setHelixOutwardSpan(Number(e.target.value))}
                 className="w-full accent-[#C85A32] cursor-pointer"
               />
             </div>
@@ -2738,6 +3017,21 @@ export default function Module6_EulerSignals({
             <button
               type="button"
               role="tab"
+              aria-selected={labMode === '3d'}
+              onClick={() => setLabMode('3d')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                labMode === '3d'
+                  ? 'bg-[#1A1917] text-white shadow-2xs'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5 text-[#C85A32]" />
+              <span>01. 3D Helix View</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
               aria-selected={labMode === 'euler'}
               onClick={() => setLabMode('euler')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
@@ -2747,7 +3041,7 @@ export default function Module6_EulerSignals({
               }`}
             >
               <Compass className="w-3.5 h-3.5 text-[#C85A32]" />
-              <span>01. Euler&apos;s Identity &amp; Complex Plane</span>
+              <span>02. Euler&apos;s Identity &amp; Complex Plane</span>
             </button>
 
             <button
@@ -2762,22 +3056,7 @@ export default function Module6_EulerSignals({
               }`}
             >
               <Activity className="w-3.5 h-3.5 text-[#C85A32]" />
-              <span>02. Positive &amp; Negative Frequencies (±ω)</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={labMode === '3d'}
-              onClick={() => setLabMode('3d')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                labMode === '3d'
-                  ? 'bg-[#1A1917] text-white shadow-2xs'
-                  : 'text-[#585651] hover:text-[#1A1917]'
-              }`}
-            >
-              <Box className="w-3.5 h-3.5 text-[#C85A32]" />
-              <span>03. 3D Helix View</span>
+              <span>03. Positive &amp; Negative Frequencies (±ω)</span>
             </button>
           </div>
 
@@ -2960,7 +3239,7 @@ export default function Module6_EulerSignals({
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#C85A32] shrink-0 mt-0.5" />
               <span>
-                <strong className="text-[#1A1917]">3D Perspective:</strong> Open <em>03. 3D Helix View</em> and switch between <strong>Front</strong>, <strong>Top</strong>, and <strong>Side</strong> camera views to see how one helix creates all three 2D views.
+                <strong className="text-[#1A1917]">3D Perspective:</strong> Open <em>01. 3D Helix View</em> and switch between <strong>Front</strong>, <strong>Top</strong>, and <strong>Side</strong> camera views to see how one helix creates all three 2D views.
               </span>
             </li>
           </ul>
@@ -2983,6 +3262,17 @@ export default function Module6_EulerSignals({
               <div className="inline-flex items-center bg-[#EFECE5] border border-[#E6E4DD] rounded p-0.5 gap-0.5 text-[11px] font-mono">
                 <button
                   type="button"
+                  onClick={() => setLabMode('3d')}
+                  className={`px-2 py-1 rounded font-semibold cursor-pointer transition-colors ${
+                    labMode === '3d'
+                      ? 'bg-white text-[#1A1917] border border-[#E6E4DD] shadow-2xs'
+                      : 'text-[#585651] hover:text-[#1A1917]'
+                  }`}
+                >
+                  01 3D Helix
+                </button>
+                <button
+                  type="button"
                   onClick={() => setLabMode('euler')}
                   className={`px-2 py-1 rounded font-semibold cursor-pointer transition-colors ${
                     labMode === 'euler'
@@ -2990,7 +3280,7 @@ export default function Module6_EulerSignals({
                       : 'text-[#585651] hover:text-[#1A1917]'
                   }`}
                 >
-                  01 Euler Plane
+                  02 Euler Plane
                 </button>
                 <button
                   type="button"
@@ -3001,18 +3291,7 @@ export default function Module6_EulerSignals({
                       : 'text-[#585651] hover:text-[#1A1917]'
                   }`}
                 >
-                  02 ±ω Vectors
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLabMode('3d')}
-                  className={`px-2 py-1 rounded font-semibold cursor-pointer transition-colors ${
-                    labMode === '3d'
-                      ? 'bg-white text-[#1A1917] border border-[#E6E4DD] shadow-2xs'
-                      : 'text-[#585651] hover:text-[#1A1917]'
-                  }`}
-                >
-                  03 3D Helix
+                  03 ±ω Vectors
                 </button>
               </div>
             </div>
@@ -3077,6 +3356,16 @@ export default function Module6_EulerSignals({
 
               <button
                 type="button"
+                onClick={toggleTheme}
+                className="p-1.5 bg-white border border-[#E6E4DD] rounded text-[#585651] hover:text-[#1A1917] cursor-pointer shadow-2xs"
+                title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                {isDark ? <Sun className="w-3.5 h-3.5 text-[#E2734A]" /> : <Moon className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsFullscreen(false)}
                 className="px-2.5 py-1 bg-[#1A1917] text-white rounded text-xs font-semibold hover:bg-[#2C2A26] flex items-center gap-1.5 cursor-pointer shadow-xs"
                 title="Exit Fullscreen (Esc)"
@@ -3097,13 +3386,30 @@ export default function Module6_EulerSignals({
               className="w-[min(96%,1060px)] bg-white/90 backdrop-blur-md border border-[#E6E4DD] rounded-lg shadow-lg px-3.5 py-2"
             >
               {/* Compact Bar Header with Live Readout + Maximize/Minimize Toggle */}
-              <div className="flex items-center justify-between gap-3 pb-1.5 mb-1.5 border-b border-[#E6E4DD]">
-                <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-[#585651] overflow-x-auto whitespace-nowrap">
+              <div className="flex items-center justify-between gap-3 pb-1 mb-1 border-b border-[#E6E4DD]">
+                <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-[#585651] overflow-x-auto whitespace-nowrap">
                   <span className="inline-flex items-center gap-1 font-bold text-[#1A1917]">
                     <SlidersHorizontal className="w-3.5 h-3.5 text-[#C85A32]" />
                     <span>Major Controls</span>
                   </span>
                   <span aria-hidden="true">·</span>
+                  <span>
+                    a ={' '}
+                    <strong
+                      className={
+                        axialRate > 0.01
+                          ? 'text-[#C85A32]'
+                          : axialRate < -0.01
+                          ? 'text-[#3B6780]'
+                          : 'text-[#1A1917]'
+                      }
+                    >
+                      {axialRate > 0 ? `+${axialRate.toFixed(2)}` : axialRate.toFixed(2)}
+                    </strong>{' '}
+                    <span className="opacity-75">
+                      ({Math.abs(axialRate) < 0.01 ? 'XY Circle' : axialRate > 0 ? '+Z' : '−Z'})
+                    </span>
+                  </span>
                   <span>
                     θ = <strong className="text-[#C85A32]">{Math.round(thetaDeg)}°</strong>
                   </span>

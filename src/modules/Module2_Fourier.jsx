@@ -40,10 +40,15 @@ import {
   Activity,
   Check,
   ChevronDown,
+  Move,
+  RotateCw,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { MathView } from '../components/MathView';
 import { SimulationToolbar } from '../components/SimulationToolbar';
 import { DraggableFullscreenControls } from '../components/DraggableFullscreenControls';
+import { useTheme, getCanvasTheme } from '../context/ThemeContext';
 import { EpicycleVisualizer } from './fourier/EpicycleVisualizer';
 import { FourierTransformVisualizer } from './fourier/FourierTransformVisualizer';
 
@@ -52,6 +57,7 @@ export default function Module2_Fourier({
   onNavigateModule,
   isInstructorMode = true,
 }) {
+  const { isDark, toggleTheme } = useTheme();
   // Navigation & View Mode: '2d' | 'epicycles' | 'transform' | '3d'
   const [viewMode, setViewMode] = useState('2d');
   const [isViewMenuOpen, setIsViewMenuOpen] = useState(false);
@@ -81,6 +87,8 @@ export default function Module2_Fourier({
   const [cameraYaw, setCameraYaw] = useState(222); // degrees azimuth (orbit drag - opposite isometric side)
   const [cameraPitch, setCameraPitch] = useState(24); // degrees elevation (orbit drag)
   const [cameraZoom, setCameraZoom] = useState(1.0); // 0.4 to 1.8 (1.0x now corresponds to former 0.6x scale)
+  const [cameraPan3D, setCameraPan3D] = useState({ x: 0, y: 0 }); // screen-space signal drag offset
+  const [interaction3DMode, setInteraction3DMode] = useState('rotate'); // 'rotate' | 'drag'
   const [showSpikesOnly, setShowSpikesOnly] = useState(false); // isolates frequency spectrum spikes in 3D
   const [show3DProjections, setShow3DProjections] = useState(true); // show walls at f=0 and t=end
   const [show3DRibbons, setShow3DRibbons] = useState(true); // show filled 3D ribbons
@@ -92,7 +100,7 @@ export default function Module2_Fourier({
   const canvas3DRef = useRef(null);
   const canvas3DFullscreenRef = useRef(null);
   const isDragging3DRef = useRef(false);
-  const dragStartRef = useRef({ x: 0, y: 0, yaw: 0, pitch: 0 });
+  const dragStartRef = useRef({ x: 0, y: 0, yaw: 0, pitch: 0, panX: 0, panY: 0, action: 'rotate' });
 
   // Keyboard hotkeys listener: P for Play, H for Pause, Esc for Exit Fullscreen
   useEffect(() => {
@@ -258,6 +266,7 @@ export default function Module2_Fourier({
 
   // 3D Camera Preset Viewpoints
   const setCameraPreset = (preset) => {
+    setCameraPan3D({ x: 0, y: 0 });
     switch (preset) {
       case 'iso': // Opposite isometric viewpoint
         setCameraYaw(222);
@@ -301,6 +310,8 @@ export default function Module2_Fourier({
 
     ctx.clearRect(0, 0, width, height);
 
+    const ct = getCanvasTheme(isDark);
+
     // Camera angles
     const radYaw = (cameraYaw * Math.PI) / 180;
     const radPitch = (cameraPitch * Math.PI) / 180;
@@ -309,8 +320,8 @@ export default function Module2_Fourier({
     const cosP = Math.cos(radPitch);
     const sinP = Math.sin(radPitch);
 
-    const centerX = width / 2;
-    const centerY = height / 2 + 5;
+    const centerX = width / 2 + cameraPan3D.x;
+    const centerY = height / 2 + 5 + cameraPan3D.y;
     // Base scale adjusted so that 1.0x matches former 0.6x zoom (0.44 * 0.6 = 0.264)
     const scale = Math.min(width, height) * 0.264 * cameraZoom;
 
@@ -338,7 +349,7 @@ export default function Module2_Fourier({
     if (show3DPlanes && isGridVisible) {
       ctx.lineWidth = 1;
       const floorZ = -0.75;
-      ctx.strokeStyle = '#EBE8DF';
+      ctx.strokeStyle = ct.gridMinor;
 
       for (let x = -1; x <= 1.01; x += 0.5) {
         const p1 = project(x, -1, floorZ);
@@ -366,7 +377,7 @@ export default function Module2_Fourier({
     const endZ = project(-1, -1, 0.95);
 
     // X Axis (Time)
-    ctx.strokeStyle = '#585651';
+    ctx.strokeStyle = ct.axis;
     ctx.lineWidth = 1.75;
     ctx.beginPath();
     ctx.moveTo(origin.px, origin.py);
@@ -374,14 +385,14 @@ export default function Module2_Fourier({
     ctx.stroke();
 
     // Y Axis (Frequency)
-    ctx.strokeStyle = '#75736E';
+    ctx.strokeStyle = ct.axisMuted;
     ctx.beginPath();
     ctx.moveTo(origin.px, origin.py);
     ctx.lineTo(endY.px, endY.py);
     ctx.stroke();
 
     // Z Axis (Magnitude)
-    ctx.strokeStyle = '#C85A32';
+    ctx.strokeStyle = ct.terracotta;
     ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.moveTo(origin.px, origin.py);
@@ -390,29 +401,40 @@ export default function Module2_Fourier({
 
     // Axis Labels
     ctx.font = '600 11px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     ctx.fillText('Time (t) →', endX.px + 6, endX.py + 4);
 
-    ctx.fillStyle = '#585651';
+    ctx.fillStyle = ct.inkSecondary;
     ctx.fillText('Frequency (f) →', endY.px + 6, endY.py + 4);
 
-    ctx.fillStyle = '#C85A32';
+    ctx.fillStyle = ct.terracotta;
     ctx.fillText('Magnitude (A) ↑', endZ.px - 20, endZ.py - 8);
 
     // Active Harmonics
     const activeHarmonics = harmonicList.filter((h) => h.active && h.rawCoeff !== 0);
     const numHarmonicsShown = Math.min(14, activeHarmonics.length);
 
-    const harmonicColors = [
-      '#C85A32',
-      '#D46B45',
-      '#DF7D59',
-      '#EA906E',
-      '#F2A485',
-      '#B04C27',
-      '#99401F',
-      '#823518',
-    ];
+    const harmonicColors = isDark
+      ? [
+          '#E2734A',
+          '#EA855F',
+          '#F09775',
+          '#F4A88B',
+          '#F7BBA4',
+          '#D4643B',
+          '#C25730',
+          '#AD4B27',
+        ]
+      : [
+          '#C85A32',
+          '#D46B45',
+          '#DF7D59',
+          '#EA906E',
+          '#F2A485',
+          '#B04C27',
+          '#99401F',
+          '#823518',
+        ];
 
     const renderElements = [];
 
@@ -536,10 +558,10 @@ export default function Module2_Fourier({
 
         if (showSpikesOnly) {
           ctx.font = '600 10px "JetBrains Mono", monospace';
-          ctx.fillStyle = '#1A1917';
+          ctx.fillStyle = ct.ink;
           ctx.fillText(`k=${el.k}`, el.top.px + 6, el.top.py - 2);
           ctx.font = '400 9px "JetBrains Mono", monospace';
-          ctx.fillStyle = '#75736E';
+          ctx.fillStyle = ct.inkMuted;
           ctx.fillText(`|c_k|=${el.mag.toFixed(2)}`, el.top.px + 6, el.top.py + 10);
         }
       } else if (el.type === 'composite-wave') {
@@ -548,14 +570,14 @@ export default function Module2_Fourier({
           if (i === 0) ctx.moveTo(p.px, p.py);
           else ctx.lineTo(p.px, p.py);
         });
-        ctx.strokeStyle = '#1A1917';
+        ctx.strokeStyle = ct.ink;
         ctx.lineWidth = 2.5;
         ctx.stroke();
 
         if (el.points[el.points.length - 1]) {
           const pEnd = el.points[el.points.length - 1];
           ctx.font = '700 10px "JetBrains Mono", monospace';
-          ctx.fillStyle = '#1A1917';
+          ctx.fillStyle = ct.ink;
           ctx.fillText('x_N(t) Sum', pEnd.px + 5, pEnd.py);
         }
       }
@@ -563,7 +585,7 @@ export default function Module2_Fourier({
 
     // 3D Legend Watermark
     ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
-    ctx.fillStyle = '#8A8882';
+    ctx.fillStyle = ct.inkMuted;
     ctx.fillText(
       showSpikesOnly
         ? '3D FREQUENCY MAGNITUDE SPECTRUM SPIKES (ISOLATED)'
@@ -572,11 +594,13 @@ export default function Module2_Fourier({
       22
     );
     ctx.font = '400 9px "JetBrains Mono", monospace';
-    ctx.fillText('Orbit: Drag Mouse/Touch · X: Time · Y: Freq · Z: Mag', 14, 36);
+    ctx.fillText('Rotate or Drag Signal · Scroll: Zoom · X: Time · Y: Freq · Z: Mag', 14, 36);
   }, [
+    isDark,
     cameraYaw,
     cameraPitch,
     cameraZoom,
+    cameraPan3D,
     showSpikesOnly,
     show3DProjections,
     show3DRibbons,
@@ -613,68 +637,68 @@ export default function Module2_Fourier({
     return () => window.removeEventListener('resize', handleResize);
   }, [viewMode, isFullscreen, draw3DScene]);
 
-  // Mouse & Touch Drag to Orbit 3D Space
-  const handleMouseDown3D = (e) => {
+  // Pointer Orbit & Drag (Pan) Handlers for 3D Space
+  const handlePointerDown3D = (e) => {
+    const wantsPan =
+      e.button === 2 ||
+      e.button === 1 ||
+      e.shiftKey ||
+      (interaction3DMode === 'drag' && !e.altKey);
     isDragging3DRef.current = true;
     dragStartRef.current = {
       x: e.clientX,
       y: e.clientY,
       yaw: cameraYaw,
       pitch: cameraPitch,
+      panX: cameraPan3D.x,
+      panY: cameraPan3D.y,
+      action: wantsPan ? 'drag' : 'rotate',
     };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if unavailable
+    }
   };
 
-  const handleMouseMove3D = useCallback((e) => {
+  const handlePointerMove3D = useCallback((e) => {
     if (!isDragging3DRef.current) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
 
-    let newYaw = (dragStartRef.current.yaw + dx * 0.6) % 360;
-    if (newYaw < 0) newYaw += 360;
+    if (dragStartRef.current.action === 'drag') {
+      setCameraPan3D({
+        x: Math.round(dragStartRef.current.panX + dx),
+        y: Math.round(dragStartRef.current.panY + dy),
+      });
+    } else {
+      let newYaw = (dragStartRef.current.yaw + dx * 0.6) % 360;
+      if (newYaw < 0) newYaw += 360;
 
-    let newPitch = Math.max(5, Math.min(85, dragStartRef.current.pitch + dy * 0.4));
+      let newPitch = Math.max(-90, Math.min(90, dragStartRef.current.pitch + dy * 0.4));
 
-    setCameraYaw(Math.round(newYaw));
-    setCameraPitch(Math.round(newPitch));
-  }, []);
-
-  const handleMouseUp3D = useCallback(() => {
-    isDragging3DRef.current = false;
-  }, []);
-
-  useEffect(() => {
-    window.addEventListener('mousemove', handleMouseMove3D);
-    window.addEventListener('mouseup', handleMouseUp3D);
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove3D);
-      window.removeEventListener('mouseup', handleMouseUp3D);
-    };
-  }, [handleMouseMove3D, handleMouseUp3D]);
-
-  // Touch Support for 3D Orbit
-  const handleTouchStart3D = (e) => {
-    if (e.touches.length === 1) {
-      isDragging3DRef.current = true;
-      dragStartRef.current = {
-        x: e.touches[0].clientX,
-        y: e.touches[0].clientY,
-        yaw: cameraYaw,
-        pitch: cameraPitch,
-      };
+      setCameraYaw(Math.round(newYaw));
+      setCameraPitch(Math.round(newPitch));
     }
-  };
+  }, []);
 
-  const handleTouchMove3D = (e) => {
-    if (!isDragging3DRef.current || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - dragStartRef.current.x;
-    const dy = e.touches[0].clientY - dragStartRef.current.y;
+  const handlePointerUp3D = useCallback((e) => {
+    isDragging3DRef.current = false;
+    try {
+      if (e?.currentTarget?.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
 
-    let newYaw = (dragStartRef.current.yaw + dx * 0.6) % 360;
-    if (newYaw < 0) newYaw += 360;
-    let newPitch = Math.max(5, Math.min(85, dragStartRef.current.pitch + dy * 0.4));
-
-    setCameraYaw(Math.round(newYaw));
-    setCameraPitch(Math.round(newPitch));
+  const handleWheel3D = (e) => {
+    e.preventDefault();
+    setCameraZoom((z) => {
+      const next = Math.max(0.4, Math.min(1.8, z - e.deltaY * 0.001));
+      return Math.round(next * 100) / 100;
+    });
   };
 
   // 2D SVG Time Path Builder
@@ -907,60 +931,112 @@ export default function Module2_Fourier({
         <div
           className={`relative w-full ${
             isFullscreenView ? 'flex-1 min-h-0 h-full' : 'h-[460px]'
-          } bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden cursor-grab active:cursor-grabbing select-none`}
-          onMouseDown={handleMouseDown3D}
-          onTouchStart={handleTouchStart3D}
-          onTouchMove={handleTouchMove3D}
-          onTouchEnd={handleMouseUp3D}
+          } bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden select-none touch-none ${
+            interaction3DMode === 'drag' ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
+          }`}
+          onContextMenu={(e) => e.preventDefault()}
+          onDoubleClick={() => setCameraPan3D({ x: 0, y: 0 })}
+          onPointerDown={handlePointerDown3D}
+          onPointerMove={handlePointerMove3D}
+          onPointerUp={handlePointerUp3D}
+          onPointerCancel={handlePointerUp3D}
+          onWheel={handleWheel3D}
         >
           <canvas
             ref={isFullscreenView ? canvas3DFullscreenRef : canvas3DRef}
             className="w-full h-full block"
           />
 
-          {/* 3D Camera Quick Presets neatly inside the window on top-right */}
+          {/* 3D Rotate / Drag Signal Mode Toggle on Top-Right alongside Presets */}
           <div
-            className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1 bg-white/95 backdrop-blur-xs p-1 rounded-md border border-[#E6E4DD] text-[11px] font-mono shadow-xs"
+            className={`absolute top-2.5 right-2.5 z-20 flex items-center justify-end gap-1.5 ${
+              isFullscreenView
+                ? 'flex-nowrap max-w-[calc(100%-1.25rem)] overflow-x-auto whitespace-nowrap'
+                : 'flex-wrap'
+            }`}
+            onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => setCameraPreset('iso')}
-              className="px-2 py-0.5 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer transition-colors"
-              title="Isometric 3D Perspective (Opposite Angle)"
-            >
-              Isometric
-            </button>
-            <button
-              type="button"
-              onClick={() => setCameraPreset('time')}
-              className="px-2 py-0.5 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer transition-colors"
-              title="Look along Frequency axis to inspect Time Wave"
-            >
-              Time Wall
-            </button>
-            <button
-              type="button"
-              onClick={() => setCameraPreset('freq')}
-              className="px-2 py-0.5 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer transition-colors"
-              title="Look directly facing the Spectrum Wall"
-            >
-              Spectrum Wall
-            </button>
-            <button
-              type="button"
-              onClick={() => setCameraPreset('top')}
-              className="px-2 py-0.5 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer transition-colors"
-              title="Top-down time-frequency view"
-            >
-              Top-Down
-            </button>
+            <div className="flex items-center gap-0.5 bg-white/95 backdrop-blur-xs p-1 rounded-md border border-[#E6E4DD] text-[11px] font-mono shadow-xs shrink-0 whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => setInteraction3DMode('rotate')}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                  interaction3DMode === 'rotate'
+                    ? 'bg-[#1A1917] text-white'
+                    : 'text-[#585651] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
+                }`}
+                title="Left-drag rotates 3D space (Right-drag or Shift+drag pans signal)"
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>Rotate</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInteraction3DMode('drag')}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                  interaction3DMode === 'drag'
+                    ? 'bg-[#C85A32] text-white'
+                    : 'text-[#585651] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
+                }`}
+                title="Left-drag moves/repositions the 3D signal"
+              >
+                <Move className="w-3 h-3" />
+                <span>{isFullscreenView ? 'Drag' : 'Drag Signal'}</span>
+              </button>
+              {(cameraPan3D.x !== 0 || cameraPan3D.y !== 0) && (
+                <button
+                  type="button"
+                  onClick={() => setCameraPan3D({ x: 0, y: 0 })}
+                  className="px-2 py-0.5 rounded font-semibold text-[#C85A32] hover:bg-[#FBF4F0] cursor-pointer"
+                  title="Re-center 3D signal"
+                >
+                  Center
+                </button>
+              )}
+            </div>
+
+            {/* 3D Camera Quick Presets */}
+            <div className="flex items-center gap-1 bg-white/95 backdrop-blur-xs p-1 rounded-md border border-[#E6E4DD] text-[11px] font-mono shadow-xs shrink-0 whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => setCameraPreset('iso')}
+                className="px-2 py-0.5 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer transition-colors"
+                title="Isometric 3D Perspective (Opposite Angle)"
+              >
+                Isometric
+              </button>
+              <button
+                type="button"
+                onClick={() => setCameraPreset('time')}
+                className="px-2 py-0.5 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer transition-colors"
+                title="Look along Frequency axis to inspect Time Wave"
+              >
+                Time Wall
+              </button>
+              <button
+                type="button"
+                onClick={() => setCameraPreset('freq')}
+                className="px-2 py-0.5 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer transition-colors"
+                title="Look directly facing the Spectrum Wall"
+              >
+                Spectrum Wall
+              </button>
+              <button
+                type="button"
+                onClick={() => setCameraPreset('top')}
+                className="px-2 py-0.5 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer transition-colors"
+                title="Top-down time-frequency view"
+              >
+                Top-Down
+              </button>
+            </div>
           </div>
 
-          {/* Live 3D Angle Indicator */}
+          {/* Live 3D Angle & Gesture Indicator */}
           <div className="absolute bottom-2.5 right-2.5 bg-white/90 backdrop-blur-xs border border-[#E6E4DD] rounded px-2.5 py-1 text-[10px] font-mono text-[#75736E] pointer-events-none shadow-2xs">
-            Zoom: {cameraZoom.toFixed(1)}× · Yaw: {cameraYaw}° · Pitch: {cameraPitch}°
+            {interaction3DMode === 'drag' ? 'Drag: Move Signal · Alt+Drag: Rotate' : 'Drag: Rotate · Shift/Right-drag: Move'} · Zoom: {cameraZoom.toFixed(1)}× · Yaw: {cameraYaw}° · Pitch: {cameraPitch}°
           </div>
         </div>
 
@@ -1513,8 +1589,8 @@ export default function Module2_Fourier({
       {isFullscreen && (
         <div className="fixed inset-0 z-50 bg-[#FAF9F6] flex flex-col p-4 sm:p-5 overflow-hidden">
           {/* Fullscreen Header Strip */}
-          <div className="flex items-center justify-between pb-3 border-b border-[#E6E4DD] shrink-0">
-            <div className="flex items-center gap-3">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E6E4DD] shrink-0 overflow-x-auto whitespace-nowrap">
+            <div className="flex items-center gap-3 shrink-0">
               <span className="text-sm font-bold text-[#1A1917]">
                 Module 2: Fourier Analysis ({
                   viewMode === '2d'
@@ -1528,9 +1604,9 @@ export default function Module2_Fourier({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               {/* View Switcher inside Fullscreen */}
-              <div className="flex items-center flex-wrap gap-1 bg-white p-0.5 rounded border border-[#E6E4DD] text-xs shadow-2xs">
+              <div className="flex items-center flex-nowrap gap-1 bg-white p-0.5 rounded border border-[#E6E4DD] text-xs shadow-2xs shrink-0">
                 <button
                   type="button"
                   onClick={() => setViewMode('2d')}
@@ -1615,11 +1691,21 @@ export default function Module2_Fourier({
                 </div>
               </div>
 
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="p-1.5 bg-white border border-[#E6E4DD] rounded text-[#585651] hover:text-[#1A1917] cursor-pointer shadow-2xs"
+                title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                {isDark ? <Sun className="w-3.5 h-3.5 text-[#E2734A]" /> : <Moon className="w-3.5 h-3.5" />}
+              </button>
+
               {/* Exit Fullscreen Button */}
               <button
                 type="button"
                 onClick={() => setIsFullscreen(false)}
-                className="px-3 py-1 bg-[#1A1917] text-white rounded text-xs font-semibold hover:bg-[#2C2A26] flex items-center gap-1.5 cursor-pointer shadow-xs ml-2"
+                className="px-3 py-1 bg-[#1A1917] text-white rounded text-xs font-semibold hover:bg-[#2C2A26] flex items-center gap-1.5 cursor-pointer shadow-xs ml-1"
                 title="Exit Fullscreen (Esc)"
               >
                 <Minimize2 className="w-3.5 h-3.5" />
@@ -1668,9 +1754,14 @@ export default function Module2_Fourier({
                       <SlidersHorizontal className="w-3.5 h-3.5 text-[#C85A32]" />
                       <span>3D Controls</span>
                     </span>
-                    <span className="text-[10px] font-mono text-[#75736E] bg-[#FAF9F6] px-1.5 py-0.5 rounded border border-[#E6E4DD] font-semibold">
-                      9:3 Lab
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => set3DCameraPreset('isometric')}
+                      className="text-[10px] font-mono text-[#75736E] hover:text-[#C85A32] bg-[#FAF9F6] px-2 py-0.5 rounded border border-[#E6E4DD] font-semibold cursor-pointer transition-colors"
+                      title="Reset 3D camera rotation, zoom, and pan"
+                    >
+                      Reset View
+                    </button>
                   </div>
 
                   {/* Target Waveform Selector */}

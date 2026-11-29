@@ -25,6 +25,7 @@ import { ModuleGlyph } from '../../components/ModuleGlyphs';
 import { MathView } from '../../components/MathView';
 import { SimulationToolbar, PlaybackState } from '../../components/SimulationToolbar';
 import { DraggableFullscreenControls } from '../../components/DraggableFullscreenControls';
+import { useTheme, getCanvasTheme } from '../../context/ThemeContext';
 import {
   BasebandWaveform,
   DsbScParams,
@@ -126,6 +127,9 @@ const HighDpiCanvas: React.FC<TimePlotCanvasProps> = ({
 export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
   onNavigateModule,
 }) => {
+  const { isDark } = useTheme();
+  const isDarkRef = useRef<boolean>(isDark);
+  isDarkRef.current = isDark;
   const subTopic: AMSubTopic = AM_MODULES[1]; // Module 2.2 DSB-SC
   const prevMod = AM_MODULES[0]; // 2.1 CAM
   const nextMod = AM_MODULES[2]; // 2.3 SSB
@@ -336,6 +340,8 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     const activeSim = simRef.current;
     const activeTime = animTimeRef.current;
     const activeParams = paramsRef.current;
+    const dark = isDarkRef.current;
+    const ct = getCanvasTheme(dark);
 
     type ChannelId = 1 | 2 | 3 | 4 | 5;
     interface ChannelSpec {
@@ -357,7 +363,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         chLabel: '01',
         sigLabel: 'm(t)',
         subLabel: `${activeParams.fm.toFixed(1)}Hz · Am=${activeParams.Am.toFixed(1)}V`,
-        color: '#0284C7',
+        color: dark ? '#38BDF8' : '#0284C7',
         maxAmp: Math.max(2.0, activeParams.Am * 1.25),
       },
       {
@@ -365,7 +371,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         chLabel: '02',
         sigLabel: 'c(t)',
         subLabel: `${activeParams.fc}Hz · Ac=${activeParams.Ac.toFixed(1)}V`,
-        color: '#64748B',
+        color: dark ? '#94A3B8' : '#64748B',
         maxAmp: Math.max(2.0, activeParams.Ac * 1.25),
       },
       {
@@ -373,7 +379,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         chLabel: '03',
         sigLabel: 's(t)',
         subLabel: 'm(t)·c(t) DSB-SC',
-        color: '#C85A32',
+        color: ct.terracotta,
         maxAmp: Math.max(2.5, activeParams.Am * activeParams.Ac * 1.25),
       },
       {
@@ -381,7 +387,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         chLabel: '04',
         sigLabel: 'c_rx(t)',
         subLabel: `θ=${activeParams.thetaDeg}° Δf=${activeParams.freqOffset.toFixed(1)}Hz`,
-        color: '#D97706',
+        color: ct.amber,
         maxAmp: 1.35,
       },
       {
@@ -389,7 +395,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         chLabel: '05',
         sigLabel: 'm̂(t)',
         subLabel: activeParams.lpfEnabled ? `v(t) + LPF ${activeParams.lpfCutoff}Hz` : 'v(t) · LPF Bypass',
-        color: '#059669',
+        color: ct.emerald,
         maxAmp: row5MaxAmp,
       },
     ];
@@ -412,15 +418,15 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       const bandTop = padT + idx * (bandH + bandGap);
       const centerY = bandTop + bandH / 2;
 
-      ctx.fillStyle = idx % 2 === 0 ? '#FFFFFF' : '#F6F4EE';
+      ctx.fillStyle = idx % 2 === 0 ? ct.surface : ct.bg;
       ctx.fillRect(4, bandTop, w - 8, bandH);
 
-      ctx.strokeStyle = '#E6E4DD';
+      ctx.strokeStyle = ct.gridMajor;
       ctx.lineWidth = 1;
       ctx.strokeRect(4, bandTop, w - 8, bandH);
 
       if (isGridVisible && bandH >= 46) {
-        ctx.strokeStyle = '#EFECE5';
+        ctx.strokeStyle = ct.gridMinor;
         ctx.lineWidth = 1;
         ctx.setLineDash([2, 3]);
         [-0.5, 0.5].forEach((frac) => {
@@ -434,7 +440,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       }
 
       // 0V baseline per trace
-      ctx.strokeStyle = '#CCC9C0';
+      ctx.strokeStyle = ct.gridMajor;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padL, centerY);
@@ -444,7 +450,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
 
     // 2. Shared synchronized vertical time graticule spanning all 5 stacked rows
     if (isGridVisible) {
-      ctx.strokeStyle = '#EAE7DF';
+      ctx.strokeStyle = ct.gridMinor;
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       for (let i = 1; i < 8; i++) {
@@ -458,7 +464,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     }
 
     // Main Y-axis divider between channel label gutter and oscilloscope trace window
-    ctx.strokeStyle = '#B8B5AC';
+    ctx.strokeStyle = ct.axisMuted;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.moveTo(padL, padT);
@@ -502,14 +508,14 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       ctx.fillText(`${ch.chLabel} ${ch.sigLabel}`, 16, titleY);
 
       if (showSub) {
-        ctx.fillStyle = '#75736E';
+        ctx.fillStyle = ct.inkMuted;
         ctx.font = '9px "JetBrains Mono", monospace';
         ctx.fillText(ch.subLabel, 16, centerY + 9);
       }
 
       // Y-axis scale ticks inside gutter right edge
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#8A8882';
+      ctx.fillStyle = ct.axisMuted;
       ctx.font = '9px "JetBrains Mono", monospace';
       if (bandH >= 56) {
         ctx.fillText(`+${ch.maxAmp.toFixed(1)}`, padL - 5, bandTop + 11);
@@ -522,6 +528,8 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       // Plot trace & stage overlays
       const traceTop = bandTop + 2;
       const traceH = Math.max(16, bandH - 4);
+      const badgeBg = dark ? 'rgba(26, 25, 23, 0.92)' : 'rgba(255, 255, 255, 0.9)';
+      const skyColor = dark ? '#38BDF8' : '#0284C7';
 
       if (ch.id === 1) {
         plotLaneSeries(ctx, activeSim.mValues, padL, plotW, traceTop, traceH, ch.maxAmp, ch.color, 2.0);
@@ -532,7 +540,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
           const pW = (periodSec / windowDuration) * plotW;
           const bY = bandTop + 16;
           ctx.save();
-          ctx.strokeStyle = '#0284C7';
+          ctx.strokeStyle = skyColor;
           ctx.lineWidth = 1.25;
           ctx.beginPath();
           ctx.moveTo(padL + 6, bY - 4);
@@ -540,7 +548,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
           ctx.lineTo(padL + 6 + pW, bY);
           ctx.lineTo(padL + 6 + pW, bY - 4);
           ctx.stroke();
-          ctx.fillStyle = '#0284C7';
+          ctx.fillStyle = skyColor;
           ctx.font = 'bold 9px "JetBrains Mono", monospace';
           ctx.textAlign = 'left';
           ctx.fillText(`1 Cycle T = ${periodSec.toFixed(2)}s`, padL + 8, bY + 11);
@@ -552,7 +560,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
             const frac = (tCross - activeTime) / windowDuration;
             if (frac >= 0 && frac <= 1) {
               const x = padL + frac * plotW;
-              ctx.fillStyle = '#C85A32';
+              ctx.fillStyle = ct.terracotta;
               ctx.beginPath();
               ctx.arc(x, centerY, 3.2, 0, Math.PI * 2);
               ctx.fill();
@@ -568,13 +576,13 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         plotLaneSeries(ctx, activeSim.cValues, padL, plotW, traceTop, traceH, ch.maxAmp, ch.color, 1.35);
         if (bandH >= 80) {
           ctx.save();
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-          ctx.strokeStyle = '#E6E4DD';
+          ctx.fillStyle = badgeBg;
+          ctx.strokeStyle = ct.gridMajor;
           ctx.lineWidth = 1;
           const badgeW = 196;
           ctx.fillRect(w - padR - badgeW - 4, bandTop + 6, badgeW, 18);
           ctx.strokeRect(w - padR - badgeW - 4, bandTop + 6, badgeW, 18);
-          ctx.fillStyle = '#1A1917';
+          ctx.fillStyle = ct.ink;
           ctx.font = 'bold 9px "JetBrains Mono", monospace';
           ctx.textAlign = 'right';
           ctx.fillText(
@@ -586,8 +594,8 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         }
       } else if (ch.id === 3) {
         if (showModEnvelope) {
-          plotLaneSeries(ctx, activeSim.envPosValues, padL, plotW, traceTop, traceH, ch.maxAmp, '#0284C7', 1.2, [5, 4]);
-          plotLaneSeries(ctx, activeSim.envNegValues, padL, plotW, traceTop, traceH, ch.maxAmp, '#0284C7', 1.2, [5, 4]);
+          plotLaneSeries(ctx, activeSim.envPosValues, padL, plotW, traceTop, traceH, ch.maxAmp, skyColor, 1.2, [5, 4]);
+          plotLaneSeries(ctx, activeSim.envNegValues, padL, plotW, traceTop, traceH, ch.maxAmp, skyColor, 1.2, [5, 4]);
         }
         plotLaneSeries(ctx, activeSim.sValues, padL, plotW, traceTop, traceH, ch.maxAmp, ch.color, 1.65);
         if (showPhaseFlips) {
@@ -595,7 +603,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
             const frac = (tCross - activeTime) / windowDuration;
             if (frac > 0.02 && frac < 0.98) {
               const x = padL + frac * plotW;
-              ctx.fillStyle = '#C85A32';
+              ctx.fillStyle = ct.terracotta;
               ctx.beginPath();
               ctx.arc(x, centerY, 3.2, 0, Math.PI * 2);
               ctx.fill();
@@ -609,18 +617,18 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         }
       } else if (ch.id === 4) {
         if (showCarrierRefOverlay) {
-          plotLaneSeries(ctx, activeSim.cRxRefValues, padL, plotW, traceTop, traceH, ch.maxAmp, '#B8B5AC', 1.15, [3, 3]);
+          plotLaneSeries(ctx, activeSim.cRxRefValues, padL, plotW, traceTop, traceH, ch.maxAmp, ct.axisMuted, 1.15, [3, 3]);
         }
         plotLaneSeries(ctx, activeSim.cRxValues, padL, plotW, traceTop, traceH, ch.maxAmp, ch.color, 1.55);
         if (bandH >= 80) {
           ctx.save();
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-          ctx.strokeStyle = '#E6E4DD';
+          ctx.fillStyle = badgeBg;
+          ctx.strokeStyle = ct.gridMajor;
           ctx.lineWidth = 1;
           const badgeW = 200;
           ctx.fillRect(w - padR - badgeW - 4, bandTop + 6, badgeW, 18);
           ctx.strokeRect(w - padR - badgeW - 4, bandTop + 6, badgeW, 18);
-          ctx.fillStyle = Math.abs(activeParams.thetaDeg) >= 85 && Math.abs(activeParams.thetaDeg) <= 95 ? '#DC2626' : '#D97706';
+          ctx.fillStyle = Math.abs(activeParams.thetaDeg) >= 85 && Math.abs(activeParams.thetaDeg) <= 95 ? ct.red : ct.amber;
           ctx.font = 'bold 9px "JetBrains Mono", monospace';
           ctx.textAlign = 'right';
           ctx.fillText(
@@ -632,20 +640,20 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
         }
       } else if (ch.id === 5) {
         if (showPreLpfOverlay) {
-          plotLaneSeries(ctx, activeSim.vValues, padL, plotW, traceTop, traceH, ch.maxAmp, 'rgba(124, 58, 237, 0.58)', 1.25);
+          plotLaneSeries(ctx, activeSim.vValues, padL, plotW, traceTop, traceH, ch.maxAmp, dark ? 'rgba(167, 139, 250, 0.65)' : 'rgba(124, 58, 237, 0.58)', 1.25);
         }
-        plotLaneSeries(ctx, activeSim.mTargetValues, padL, plotW, traceTop, traceH, ch.maxAmp, '#94A3B8', 1.4, [5, 4]);
+        plotLaneSeries(ctx, activeSim.mTargetValues, padL, plotW, traceTop, traceH, ch.maxAmp, ct.axisMuted, 1.4, [5, 4]);
         plotLaneSeries(ctx, activeSim.mHatValues, padL, plotW, traceTop, traceH, ch.maxAmp, ch.color, 2.2);
         if (bandH >= 80) {
           const matchPct = Math.max(0, Math.round(Math.abs(activeSim.attenuationFactor) * 100));
           ctx.save();
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-          ctx.strokeStyle = '#E6E4DD';
+          ctx.fillStyle = badgeBg;
+          ctx.strokeStyle = ct.gridMajor;
           ctx.lineWidth = 1;
           const badgeW = 190;
           ctx.fillRect(w - padR - badgeW - 4, bandTop + 6, badgeW, 18);
           ctx.strokeRect(w - padR - badgeW - 4, bandTop + 6, badgeW, 18);
-          ctx.fillStyle = activeParams.lpfEnabled ? '#059669' : '#7C3AED';
+          ctx.fillStyle = activeParams.lpfEnabled ? ct.emerald : (dark ? '#A78BFA' : '#7C3AED');
           ctx.font = 'bold 9px "JetBrains Mono", monospace';
           ctx.textAlign = 'right';
           ctx.fillText(
@@ -661,7 +669,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     });
 
     // 5. Shared Synchronized Time Axis at Bottom
-    ctx.fillStyle = '#75736E';
+    ctx.fillStyle = ct.inkMuted;
     ctx.font = '9.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     const numTimeTicks = isCompact ? 4 : 8;
@@ -669,7 +677,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       const frac = i / numTimeTicks;
       const x = padL + frac * plotW;
       const tVal = activeTime + frac * windowDuration;
-      ctx.strokeStyle = '#B8B5AC';
+      ctx.strokeStyle = ct.axisMuted;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, padT + totalPlotH);
@@ -681,7 +689,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     }
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#585651';
+    ctx.fillStyle = ct.inkSecondary;
     ctx.font = 'bold 9px "JetBrains Mono", monospace';
     ctx.fillText('SYNC TIMEBASE →', 8, h - 5);
   };
@@ -690,6 +698,10 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
   const drawUnifiedSpectrum = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     const activeSim = simRef.current;
     const activeParams = paramsRef.current;
+    const dark = isDarkRef.current;
+    const ct = getCanvasTheme(dark);
+    const skyColor = dark ? '#38BDF8' : '#0284C7';
+    const violetColor = dark ? '#A78BFA' : '#7C3AED';
     const padL = 56;
     const padR = 24;
     const gapY = 38;
@@ -705,7 +717,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     const maxTxAmp = Math.max(1.5, ...activeSim.txSpectrum.map((l) => l.amplitude * 1.3));
     const txFreqToX = (f: number) => padL + (f / maxTxFreq) * plotW;
 
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     ctx.font = 'bold 10.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     ctx.fillText(
@@ -715,7 +727,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     );
 
     if (isGridVisible) {
-      ctx.strokeStyle = '#ECEAE2';
+      ctx.strokeStyle = ct.gridMinor;
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       [0.25, 0.5, 0.75, 1].forEach((r) => {
@@ -728,7 +740,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       ctx.setLineDash([]);
     }
 
-    ctx.strokeStyle = '#8A8882';
+    ctx.strokeStyle = ct.axisMuted;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(padL, txTop);
@@ -736,7 +748,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     ctx.lineTo(w - padR, txBaseY);
     ctx.stroke();
 
-    ctx.fillStyle = '#8A8882';
+    ctx.fillStyle = ct.axisMuted;
     ctx.font = '10px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
     ctx.fillText(`${maxTxAmp.toFixed(1)}V`, padL - 6, txTop + 6);
@@ -749,7 +761,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
 
     const fcX = txFreqToX(activeParams.fc);
     ctx.save();
-    ctx.strokeStyle = '#A8A69E';
+    ctx.strokeStyle = ct.inkMuted;
     ctx.lineWidth = 1.4;
     ctx.setLineDash([4, 3]);
     ctx.beginPath();
@@ -760,13 +772,13 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
 
     ctx.beginPath();
     ctx.arc(fcX, txBaseY, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = ct.surface;
     ctx.fill();
-    ctx.strokeStyle = '#C85A32';
+    ctx.strokeStyle = ct.terracotta;
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    ctx.fillStyle = '#75736E';
+    ctx.fillStyle = ct.inkMuted;
     ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
     ctx.fillText(`fc=${activeParams.fc}Hz (0V)`, fcX, txTop + 10);
     ctx.restore();
@@ -777,7 +789,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       if (x < padL || x > w - padR) return;
       const stemH = (line.amplitude / maxTxAmp) * (panelH - 18);
       const topY = txBaseY - stemH;
-      const color = line.kind === 'lsb' ? '#0284C7' : '#C85A32';
+      const color = line.kind === 'lsb' ? skyColor : ct.terracotta;
 
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.5;
@@ -806,7 +818,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     const maxRxAmp = Math.max(1.5, ...activeSim.rxPreFilterSpectrum.map((l) => l.amplitude * 1.25));
     const rxFreqToX = (f: number) => padL + (f / maxRxFreq) * plotW;
 
-    ctx.fillStyle = '#1A1917';
+    ctx.fillStyle = ct.ink;
     ctx.font = 'bold 10.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     ctx.fillText(
@@ -816,7 +828,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     );
 
     if (isGridVisible) {
-      ctx.strokeStyle = '#ECEAE2';
+      ctx.strokeStyle = ct.gridMinor;
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       [0.25, 0.5, 0.75, 1].forEach((r) => {
@@ -840,10 +852,10 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       }
       ctx.lineTo(w - padR, rxBaseY);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(5, 150, 105, 0.09)';
+      ctx.fillStyle = dark ? 'rgba(52, 211, 153, 0.12)' : 'rgba(5, 150, 105, 0.09)';
       ctx.fill();
 
-      ctx.strokeStyle = '#059669';
+      ctx.strokeStyle = ct.emerald;
       ctx.lineWidth = 1.75;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -859,13 +871,13 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       ctx.restore();
 
       const cutX = rxFreqToX(activeParams.lpfCutoff);
-      ctx.fillStyle = '#059669';
+      ctx.fillStyle = ct.emerald;
       ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
       ctx.textAlign = 'left';
       ctx.fillText(`LPF fc=${activeParams.lpfCutoff}Hz`, Math.min(cutX + 4, w - padR - 80), rxTop + 10);
     }
 
-    ctx.strokeStyle = '#8A8882';
+    ctx.strokeStyle = ct.axisMuted;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(padL, rxTop);
@@ -873,7 +885,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     ctx.lineTo(w - padR, rxBaseY);
     ctx.stroke();
 
-    ctx.fillStyle = '#8A8882';
+    ctx.fillStyle = ct.axisMuted;
     ctx.font = '10px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
     ctx.fillText(`${maxRxAmp.toFixed(1)}V`, padL - 6, rxTop + 6);
@@ -884,7 +896,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
     for (let f = 0; f <= maxRxFreq; f += step) {
       ctx.fillText(`${f}`, rxFreqToX(f), rxBaseY + 13);
     }
-    ctx.fillStyle = '#585651';
+    ctx.fillStyle = ct.inkSecondary;
     ctx.font = 'bold 10px "JetBrains Mono", monospace';
     ctx.fillText('Frequency f (Hz)', padL + plotW / 2, h - 5);
 
@@ -893,7 +905,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
       if (x < padL || x > w - padR) return;
       const stemH = (line.amplitude / maxRxAmp) * (panelH - 18);
       const topY = rxBaseY - stemH;
-      const color = line.kind === 'baseband' ? '#059669' : '#7C3AED';
+      const color = line.kind === 'baseband' ? ct.emerald : violetColor;
 
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.5;
@@ -2012,6 +2024,7 @@ export const Module2_2_DSBSC: React.FC<Module2_2_DSBSCProps> = ({
             showPreLpfOverlay,
             activeStageFilter,
             canvasViewMode,
+            isDark,
           ]}
           registerLivePainter={registerLivePainter}
           ariaLabel="DSB-SC active signal oscilloscope and spectrum canvas"
