@@ -40,6 +40,7 @@ export type DemodSubTab = 'recovered' | 'stage' | 'error';
 export type RadioSubTab = 'spectrum' | 'demod';
 export type SpectrumViewMode = 'centered' | 'two_sided';
 export type DemodulatorType = 'discriminator' | 'pll';
+export type FmGenerationMode = 'direct' | 'indirect';
 
 export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
   // 1. Primary & Internal Plot View Tabs
@@ -48,9 +49,13 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
   const [waveformView, setWaveformView] = useState<WaveformViewMode>('split');
   const [demodSubTab, setDemodSubTab] = useState<DemodSubTab>('recovered');
 
-  // 2. Carrier Parameters
+  // 2. Generation Method & Carrier Parameters
+  const [generationMode, setGenerationMode] = useState<FmGenerationMode>('direct');
   const [carrierAmp, setCarrierAmp] = useState<number>(1.5);     // Ac (V)
   const [carrierFreq, setCarrierFreq] = useState<number>(20.0);  // fc (Hz)
+  const [armstrongFc0, setArmstrongFc0] = useState<number>(2.0); // fc0 (Hz) crystal oscillator
+  const [armstrongBeta1, setArmstrongBeta1] = useState<number>(0.25); // β1 (rad) NBPM stage
+  const [armstrongN, setArmstrongN] = useState<number>(10);      // ×n frequency multiplier
 
   // 3. Message Parameters
   const [messageType, setMessageType] = useState<MessageType>('sine');
@@ -96,6 +101,20 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
   // Full-screen plot persistence across mode/sub-tab switches
   const [isPlotFullscreen, setIsPlotFullscreen] = useState<boolean>(false);
 
+  // Effective carrier frequency, modulation index, and sensitivity across Direct (VCO) & Indirect (Armstrong)
+  const effectiveCarrierFreq =
+    generationMode === 'direct'
+      ? carrierFreq
+      : Number((armstrongFc0 * armstrongN).toFixed(2));
+  const effectiveBeta =
+    generationMode === 'direct'
+      ? beta
+      : Number((armstrongBeta1 * armstrongN).toFixed(3));
+  const effectiveKf =
+    generationMode === 'direct'
+      ? kf
+      : Number(((effectiveBeta * messageFreq) / Math.max(0.1, messageAmp)).toFixed(4));
+
   // Synchronized parameter handlers
   const handleKfChange = (newKf: number) => {
     setKf(newKf);
@@ -104,33 +123,56 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
   };
 
   const handleBetaChange = (newBeta: number) => {
-    setBeta(newBeta);
-    const calculatedKf = (newBeta * messageFreq) / Math.max(0.1, messageAmp);
-    setKf(Number(calculatedKf.toFixed(2)));
+    if (generationMode === 'indirect') {
+      const neededN =
+        newBeta / 0.5 > armstrongN
+          ? Math.min(25, Math.max(1, Math.ceil(newBeta / 0.45)))
+          : armstrongN;
+      if (neededN !== armstrongN) {
+        setArmstrongN(neededN);
+      }
+      setArmstrongBeta1(Number((newBeta / Math.max(1, neededN)).toFixed(3)));
+    } else {
+      setBeta(newBeta);
+      const calculatedKf = (newBeta * messageFreq) / Math.max(0.1, messageAmp);
+      setKf(Number(calculatedKf.toFixed(2)));
+    }
   };
 
   const handleDeltaFChange = (newDeltaF: number) => {
     const safeAm = Math.max(0.1, messageAmp);
     const safeFm = Math.max(0.1, messageFreq);
-    setKf(Number((newDeltaF / safeAm).toFixed(2)));
-    setBeta(Number((newDeltaF / safeFm).toFixed(2)));
+    if (generationMode === 'indirect') {
+      handleBetaChange(newDeltaF / safeFm);
+    } else {
+      setKf(Number((newDeltaF / safeAm).toFixed(2)));
+      setBeta(Number((newDeltaF / safeFm).toFixed(2)));
+    }
   };
 
   const handleMessageAmpChange = (newAm: number) => {
     setMessageAmp(newAm);
-    const calculatedBeta = (kf * newAm) / Math.max(0.1, messageFreq);
-    setBeta(Number(calculatedBeta.toFixed(2)));
+    if (generationMode === 'direct') {
+      const calculatedBeta = (kf * newAm) / Math.max(0.1, messageFreq);
+      setBeta(Number(calculatedBeta.toFixed(2)));
+    }
   };
 
   const handleMessageFreqChange = (newFm: number) => {
     setMessageFreq(newFm);
-    const calculatedBeta = (kf * messageAmp) / Math.max(0.1, newFm);
-    setBeta(Number(calculatedBeta.toFixed(2)));
+    if (generationMode === 'direct') {
+      const calculatedBeta = (kf * messageAmp) / Math.max(0.1, newFm);
+      setBeta(Number(calculatedBeta.toFixed(2)));
+    }
   };
 
   const handleReset = () => {
+    setGenerationMode('direct');
     setCarrierAmp(1.5);
     setCarrierFreq(20.0);
+    setArmstrongFc0(2.0);
+    setArmstrongBeta1(0.25);
+    setArmstrongN(10);
     setMessageType('sine');
     setMessageAmp(1.0);
     setMessageFreq(2.0);
@@ -167,18 +209,27 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
       // β = (0.4 * 1.0) / 2.0 = 0.2
       setKf(0.4);
       setBeta(0.2);
+      setArmstrongFc0(2.0);
+      setArmstrongN(10);
+      setArmstrongBeta1(0.02);
     } else if (preset === 'carrier_null') {
       // β = (4.81 * 1.0) / 2.0 = 2.405 -> J0(2.405) = 0
       setKf(4.81);
       setBeta(2.405);
+      setArmstrongFc0(2.0);
+      setArmstrongN(10);
+      setArmstrongBeta1(0.2405);
     } else {
       // β = (10.0 * 1.0) / 2.0 = 5.0
       setKf(10.0);
       setBeta(5.0);
+      setArmstrongFc0(1.0);
+      setArmstrongN(20);
+      setArmstrongBeta1(0.25);
     }
   };
 
-  const formattedBeta = Math.abs(beta - 2.405) < 0.002 ? '2.405' : beta.toFixed(2);
+  const formattedBeta = Math.abs(effectiveBeta - 2.405) < 0.002 ? '2.405' : effectiveBeta.toFixed(2);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -233,39 +284,39 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
   const engineResults = useMemo(() => {
     return computeFmSignals({
       Ac: carrierAmp,
-      fc: carrierFreq,
+      fc: effectiveCarrierFreq,
       Am: messageAmp,
       fm: messageFreq,
-      kf: kf,
+      kf: effectiveKf,
       messageType: messageType,
       audioBuffer: audioBuffer,
       windowPeriods: windowPeriods,
       dcOffset: dcOffset,
       channelNoise: channelNoise,
     });
-  }, [carrierAmp, carrierFreq, messageAmp, messageFreq, kf, messageType, audioBuffer, windowPeriods, dcOffset, channelNoise]);
+  }, [carrierAmp, effectiveCarrierFreq, messageAmp, messageFreq, effectiveKf, messageType, audioBuffer, windowPeriods, dcOffset, channelNoise]);
 
   // Two-Sided Bessel Spectrum & Carson's Rule Computation
   const spectrumData = useMemo(() => {
     return computeTwoSidedFmSpectrum(
       carrierAmp,
-      carrierFreq,
+      effectiveCarrierFreq,
       messageFreq,
-      beta,
+      effectiveBeta,
       messageFreq,
       14,
       spectrumView === 'two_sided'
     );
-  }, [carrierAmp, carrierFreq, messageFreq, beta, spectrumView]);
+  }, [carrierAmp, effectiveCarrierFreq, messageFreq, effectiveBeta, spectrumView]);
 
   // Demodulation Engine
   const demodResults = useMemo(() => {
     return simulateFmDemodulation({
       Ac: carrierAmp,
-      fc: carrierFreq,
+      fc: effectiveCarrierFreq,
       Am: messageAmp,
       fm: messageFreq,
-      kf: kf,
+      kf: effectiveKf,
       dcOffset: dcOffset,
       channelNoise: channelNoise,
       awgnSnrDb: awgnSnrDb,
@@ -278,10 +329,10 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
     });
   }, [
     carrierAmp,
-    carrierFreq,
+    effectiveCarrierFreq,
     messageAmp,
     messageFreq,
-    kf,
+    effectiveKf,
     dcOffset,
     channelNoise,
     awgnSnrDb,
@@ -328,7 +379,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
     fmAudioEngineInstance.generateAudioBuffers(
       messageType === 'audio' ? 'voice' : messageType,
       messageFreq,
-      beta,
+      effectiveBeta,
       channelNoise,
       demodType,
       dcOffset,
@@ -339,7 +390,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
   }, [
     messageType,
     messageFreq,
-    beta,
+    effectiveBeta,
     channelNoise,
     demodType,
     dcOffset,
@@ -436,21 +487,27 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
   const msgYLimit = Math.max(0.8, (messageAmp + Math.abs(dcOffset)) * 1.25);
   const fmYLimit = carrierAmp * 1.25;
   const waveYLimit = Math.max(carrierAmp, messageAmp + Math.abs(dcOffset)) * 1.25;
-  const fiCenter = carrierFreq + kf * dcOffset;
+  const fiCenter = effectiveCarrierFreq + effectiveKf * dcOffset;
   const fiHalfSpan = Math.max(engineResults.deltaF * 1.35, messageFreq * 1.2, 1.5);
   const fiYMin = Math.max(0, fiCenter - fiHalfSpan);
   const fiYMax = fiCenter + fiHalfSpan;
-  const isOverDeviation = engineResults.deltaF > carrierFreq || engineResults.fiMin < 0;
+  const isOverDeviation = engineResults.deltaF > effectiveCarrierFreq || engineResults.fiMin < 0;
 
   const handleClampOverDeviation = () => {
     const safeKf = Math.max(
       0.5,
-      Math.floor(((carrierFreq * 0.95) / Math.max(0.1, messageAmp)) * 100) / 100
+      Math.floor(((effectiveCarrierFreq * 0.95) / Math.max(0.1, messageAmp)) * 100) / 100
     );
-    if (engineResults.deltaF > carrierFreq) {
-      handleKfChange(safeKf);
+    if (engineResults.deltaF > effectiveCarrierFreq) {
+      handleDeltaFChange(safeKf * messageAmp);
     }
-    if (dcOffset < 0 && carrierFreq + Math.min(kf, safeKf) * dcOffset - Math.min(engineResults.deltaF, safeKf * messageAmp) < 0) {
+    if (
+      dcOffset < 0 &&
+      effectiveCarrierFreq +
+        Math.min(effectiveKf, safeKf) * dcOffset -
+        Math.min(engineResults.deltaF, safeKf * messageAmp) <
+        0
+    ) {
       setDcOffset(0);
     }
   };
@@ -458,14 +515,17 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
   const spectrumSpanHalf = Math.max(5 * messageFreq, spectrumData.carsonInfo.carsonBT * 0.65);
   const spectrumDomain: [number, number] =
     spectrumView === 'centered'
-      ? [Math.max(0, carrierFreq - 5 * messageFreq), carrierFreq + 5 * messageFreq]
-      : [-(carrierFreq + spectrumSpanHalf), carrierFreq + spectrumSpanHalf];
+      ? [
+          Math.max(0, effectiveCarrierFreq - Math.max(5 * messageFreq, spectrumData.carsonInfo.carsonBT * 0.6)),
+          effectiveCarrierFreq + Math.max(5 * messageFreq, spectrumData.carsonInfo.carsonBT * 0.6),
+        ]
+      : [-(effectiveCarrierFreq + spectrumSpanHalf), effectiveCarrierFreq + spectrumSpanHalf];
   const spectrumYMax = (carrierAmp / 2) * 1.25;
 
   const spectrumCarsonBands: FmCarsonBand[] = useMemo(() => {
     const bands: FmCarsonBand[] = [
       {
-        center: carrierFreq,
+        center: effectiveCarrierFreq,
         bandwidth: spectrumData.carsonInfo.carsonBT,
         label: "Carson's Bandwidth (B_T)",
         color: '#D97706',
@@ -473,13 +533,13 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
     ];
     if (spectrumView === 'two_sided') {
       bands.push({
-        center: -carrierFreq,
+        center: -effectiveCarrierFreq,
         bandwidth: spectrumData.carsonInfo.carsonBT,
         color: '#D97706',
       });
     }
     return bands;
-  }, [carrierFreq, spectrumData.carsonInfo.carsonBT, spectrumView]);
+  }, [effectiveCarrierFreq, spectrumData.carsonInfo.carsonBT, spectrumView]);
 
   const fullscreenHeaderControls = (
     <div className="flex items-center gap-1.5 flex-wrap">
@@ -798,7 +858,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
               type="button"
               onClick={() => handleBetaChange(0.6)}
               className={`px-2 py-1 rounded text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
-                Math.abs(beta - 0.6) < 0.05
+                Math.abs(effectiveBeta - 0.6) < 0.05
                   ? 'bg-[#C85A32] text-white'
                   : 'text-[#585651] hover:text-[#1A1917]'
               }`}
@@ -809,7 +869,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
               type="button"
               onClick={() => handleBetaChange(2.5)}
               className={`px-2 py-1 rounded text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
-                Math.abs(beta - 2.5) < 0.05
+                Math.abs(effectiveBeta - 2.5) < 0.05
                   ? 'bg-[#C85A32] text-white'
                   : 'text-[#585651] hover:text-[#1A1917]'
               }`}
@@ -820,7 +880,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
               type="button"
               onClick={() => handleBetaChange(9.0)}
               className={`px-2 py-1 rounded text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
-                Math.abs(beta - 9.0) < 0.05
+                Math.abs(effectiveBeta - 9.0) < 0.05
                   ? 'bg-[#C85A32] text-white'
                   : 'text-[#585651] hover:text-[#1A1917]'
               }`}
@@ -839,7 +899,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
               min="0.1"
               max="10.0"
               step="0.05"
-              value={Math.min(10.0, beta)}
+              value={Math.min(10.0, effectiveBeta)}
               onChange={(e) => handleBetaChange(parseFloat(e.target.value))}
               aria-label="Modulation Index beta"
               className="w-16 accent-[#C85A32] cursor-pointer"
@@ -942,13 +1002,41 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
     ) : (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
+          {/* Generation Mode Toggle */}
+          <div className="inline-flex items-center gap-0.5 bg-white border border-[#E6E4DD] rounded-md p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setGenerationMode('direct')}
+              className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                generationMode === 'direct'
+                  ? 'bg-[#C85A32] text-white'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+              title="Direct (VCO): f_i(t) = f_c + k_f m(t)"
+            >
+              VCO
+            </button>
+            <button
+              type="button"
+              onClick={() => setGenerationMode('indirect')}
+              className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                generationMode === 'indirect'
+                  ? 'bg-[#C85A32] text-white'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+              title="Indirect (Armstrong): f_c' = n·f_c0, β' = n·β_1"
+            >
+              Armstrong
+            </button>
+          </div>
+
           {/* Presets */}
           <div className="inline-flex items-center gap-1 bg-white border border-[#E6E4DD] rounded-md p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => handleApplyLabPreset('nbfm')}
               className={`px-2 py-1 rounded text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
-                Math.abs(beta - 0.2) < 0.01
+                Math.abs(effectiveBeta - 0.2) < 0.01
                   ? 'bg-[#C85A32] text-white'
                   : 'text-[#585651] hover:text-[#1A1917]'
               }`}
@@ -960,7 +1048,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
               type="button"
               onClick={() => handleApplyLabPreset('carrier_null')}
               className={`px-2 py-1 rounded text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
-                Math.abs(beta - 2.405) < 0.01
+                Math.abs(effectiveBeta - 2.405) < 0.01
                   ? 'bg-[#C85A32] text-white'
                   : 'text-[#585651] hover:text-[#1A1917]'
               }`}
@@ -972,7 +1060,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
               type="button"
               onClick={() => handleApplyLabPreset('wbfm')}
               className={`px-2 py-1 rounded text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
-                Math.abs(beta - 5.0) < 0.01
+                Math.abs(effectiveBeta - 5.0) < 0.01
                   ? 'bg-[#C85A32] text-white'
                   : 'text-[#585651] hover:text-[#1A1917]'
               }`}
@@ -1012,65 +1100,119 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
             )}
           </div>
 
-          {/* Core Sliders: β, Δf, f_c, f_m, A_m, A_c */}
-          <div className="inline-flex items-center gap-1.5 bg-[#FBF4F0] border border-[#C85A32]/25 rounded-md px-2 py-1 shrink-0">
-            <span className="text-[11px] font-mono font-bold text-[#C85A32] whitespace-nowrap">
-              β={formattedBeta}
-            </span>
-            <input
-              type="range"
-              min="0.1"
-              max="10.0"
-              step="0.05"
-              value={Math.min(10.0, beta)}
-              onChange={(e) => handleBetaChange(parseFloat(e.target.value))}
-              aria-label="Modulation Index beta"
-              className="w-18 accent-[#C85A32] cursor-pointer"
-            />
-          </div>
+          {generationMode === 'indirect' ? (
+            <>
+              <div className="inline-flex items-center gap-1.5 bg-[#FBF4F0] border border-[#C85A32]/25 rounded-md px-2 py-1 shrink-0">
+                <span className="text-[11px] font-mono font-bold text-[#C85A32] whitespace-nowrap">
+                  ×n={armstrongN}
+                </span>
+                <input
+                  type="range"
+                  min="1"
+                  max="25"
+                  step="1"
+                  value={armstrongN}
+                  onChange={(e) => setArmstrongN(parseInt(e.target.value, 10))}
+                  aria-label="Frequency Multiplier n"
+                  className="w-16 accent-[#C85A32] cursor-pointer"
+                />
+              </div>
 
-          <div
-            className={`inline-flex items-center gap-1.5 border rounded-md px-2 py-1 shrink-0 ${
-              isOverDeviation
-                ? 'bg-red-50 border-red-300'
-                : 'bg-white border-[#E6E4DD]'
-            }`}
-            title={`Peak Frequency Deviation Δf = k_f · A_m (k_f = ${kf.toFixed(2)} Hz/V)`}
-          >
-            <span
-              className={`text-[11px] font-mono font-semibold whitespace-nowrap ${
-                isOverDeviation ? 'text-red-700' : 'text-[#1A1917]'
-              }`}
-            >
-              Δf=±{engineResults.deltaF.toFixed(1)}Hz
-            </span>
-            <input
-              type="range"
-              min="0.5"
-              max={Math.max(30, Math.ceil(engineResults.deltaF))}
-              step="0.25"
-              value={engineResults.deltaF}
-              onChange={(e) => handleDeltaFChange(parseFloat(e.target.value))}
-              aria-label="Peak Frequency Deviation delta f"
-              className="w-18 accent-[#C85A32] cursor-pointer"
-            />
-          </div>
+              <div className="inline-flex items-center gap-1.5 bg-white border border-[#E6E4DD] rounded-md px-2 py-1 shrink-0">
+                <span className="text-[11px] font-mono font-semibold text-[#585651] whitespace-nowrap">
+                  β<sub>1</sub>={armstrongBeta1.toFixed(2)} (β&apos;={formattedBeta})
+                </span>
+                <input
+                  type="range"
+                  min="0.02"
+                  max="0.45"
+                  step="0.005"
+                  value={armstrongBeta1}
+                  onChange={(e) => setArmstrongBeta1(parseFloat(e.target.value))}
+                  aria-label="NBPM Stage Index beta 1"
+                  className="w-14 accent-[#C85A32] cursor-pointer"
+                />
+              </div>
 
-          <div className="inline-flex items-center gap-1.5 bg-white border border-[#E6E4DD] rounded-md px-2 py-1 shrink-0">
-            <span className="text-[11px] font-mono font-semibold text-[#585651] whitespace-nowrap">
-              f<sub>c</sub>={carrierFreq.toFixed(0)}Hz
-            </span>
-            <input
-              type="range"
-              min="10"
-              max="50"
-              step="1"
-              value={carrierFreq}
-              onChange={(e) => setCarrierFreq(parseFloat(e.target.value))}
-              aria-label="Carrier Frequency"
-              className="w-16 accent-[#C85A32] cursor-pointer"
-            />
-          </div>
+              <div className="inline-flex items-center gap-1.5 bg-white border border-[#E6E4DD] rounded-md px-2 py-1 shrink-0">
+                <span className="text-[11px] font-mono font-semibold text-[#585651] whitespace-nowrap">
+                  f<sub>c0</sub>={armstrongFc0.toFixed(1)} (f<sub>c</sub>&apos;={effectiveCarrierFreq.toFixed(0)}Hz)
+                </span>
+                <input
+                  type="range"
+                  min="1.0"
+                  max="10.0"
+                  step="0.5"
+                  value={armstrongFc0}
+                  onChange={(e) => setArmstrongFc0(parseFloat(e.target.value))}
+                  aria-label="Crystal Oscillator Frequency fc0"
+                  className="w-14 accent-[#C85A32] cursor-pointer"
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Core Sliders: β, Δf, f_c */}
+              <div className="inline-flex items-center gap-1.5 bg-[#FBF4F0] border border-[#C85A32]/25 rounded-md px-2 py-1 shrink-0">
+                <span className="text-[11px] font-mono font-bold text-[#C85A32] whitespace-nowrap">
+                  β={formattedBeta}
+                </span>
+                <input
+                  type="range"
+                  min="0.1"
+                  max="10.0"
+                  step="0.05"
+                  value={Math.min(10.0, effectiveBeta)}
+                  onChange={(e) => handleBetaChange(parseFloat(e.target.value))}
+                  aria-label="Modulation Index beta"
+                  className="w-18 accent-[#C85A32] cursor-pointer"
+                />
+              </div>
+
+              <div
+                className={`inline-flex items-center gap-1.5 border rounded-md px-2 py-1 shrink-0 ${
+                  isOverDeviation
+                    ? 'bg-red-50 border-red-300'
+                    : 'bg-white border-[#E6E4DD]'
+                }`}
+                title={`Peak Frequency Deviation Δf = k_f · A_m (k_f = ${effectiveKf.toFixed(2)} Hz/V)`}
+              >
+                <span
+                  className={`text-[11px] font-mono font-semibold whitespace-nowrap ${
+                    isOverDeviation ? 'text-red-700' : 'text-[#1A1917]'
+                  }`}
+                >
+                  Δf=±{engineResults.deltaF.toFixed(1)}Hz
+                </span>
+                <input
+                  type="range"
+                  min="0.5"
+                  max={Math.max(30, Math.ceil(engineResults.deltaF))}
+                  step="0.25"
+                  value={engineResults.deltaF}
+                  onChange={(e) => handleDeltaFChange(parseFloat(e.target.value))}
+                  aria-label="Peak Frequency Deviation delta f"
+                  className="w-18 accent-[#C85A32] cursor-pointer"
+                />
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 bg-white border border-[#E6E4DD] rounded-md px-2 py-1 shrink-0">
+                <span className="text-[11px] font-mono font-semibold text-[#585651] whitespace-nowrap">
+                  f<sub>c</sub>={carrierFreq.toFixed(0)}Hz
+                </span>
+                <input
+                  type="range"
+                  min="10"
+                  max="50"
+                  step="1"
+                  value={carrierFreq}
+                  onChange={(e) => setCarrierFreq(parseFloat(e.target.value))}
+                  aria-label="Carrier Frequency"
+                  className="w-16 accent-[#C85A32] cursor-pointer"
+                />
+              </div>
+            </>
+          )}
 
           <div className="inline-flex items-center gap-1.5 bg-white border border-[#E6E4DD] rounded-md px-2 py-1 shrink-0">
             <span className="text-[11px] font-mono font-semibold text-[#585651] whitespace-nowrap">
@@ -1362,8 +1504,10 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
                   Over-Deviation: Δf exceeds f_c, causing frequency clipping at 0 Hz
                 </span>
                 <span className="hidden xl:inline font-mono text-[11px] text-amber-800 shrink-0">
-                  {engineResults.deltaF > carrierFreq
-                    ? `(Δf = ${engineResults.deltaF.toFixed(1)} Hz > f_c = ${carrierFreq.toFixed(1)} Hz)`
+                  {engineResults.deltaF > effectiveCarrierFreq
+                    ? `(Δf = ${engineResults.deltaF.toFixed(1)} Hz > ${
+                        generationMode === 'indirect' ? "f_c'" : 'f_c'
+                      } = ${effectiveCarrierFreq.toFixed(1)} Hz)`
                     : `(min f_i = ${engineResults.fiMin.toFixed(1)} Hz < 0 Hz)`}
                 </span>
               </div>
@@ -1568,10 +1712,17 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
                     fullscreenHeaderControls={fullscreenHeaderControls}
                     renderFullscreenControls={renderFullscreenControls}
                     referenceLines={[
-                      { y: carrierFreq, label: `f_c = ${carrierFreq.toFixed(1)} Hz`, color: '#8A8882', style: 'solid' },
+                      {
+                        y: effectiveCarrierFreq,
+                        label: `${
+                          generationMode === 'indirect' ? "f_c'" : 'f_c'
+                        } = ${effectiveCarrierFreq.toFixed(1)} Hz`,
+                        color: '#8A8882',
+                        style: 'solid',
+                      },
                       {
                         y: fiCenter + engineResults.deltaF,
-                        label: `f_c + Δf`,
+                        label: generationMode === 'indirect' ? "f_c' + Δf" : 'f_c + Δf',
                         color: '#C85A32',
                         style: 'dashed',
                       },
@@ -2237,7 +2388,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
                           min="0.1"
                           max="10.0"
                           step="0.05"
-                          value={Math.min(10.0, beta)}
+                          value={Math.min(10.0, effectiveBeta)}
                           onChange={(e) => handleBetaChange(parseFloat(e.target.value))}
                           className="w-full accent-[#C85A32] cursor-pointer"
                         />
@@ -2280,8 +2431,158 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
               </>
             ) : activeTab === 'time_spectrum' ? (
               <>
+                {/* FM Generation Method Selector & Compact Block Chain */}
+                <section className="space-y-2.5">
+                  <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#75736E]">
+                    Generation Method
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 bg-white p-0.5 rounded-md border border-[#E6E4DD]">
+                    <button
+                      type="button"
+                      onClick={() => setGenerationMode('direct')}
+                      className={`py-1.5 px-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+                        generationMode === 'direct'
+                          ? 'bg-[#C85A32] text-white shadow-xs'
+                          : 'text-[#585651] hover:text-[#1A1917]'
+                      }`}
+                    >
+                      Direct (VCO)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGenerationMode('indirect')}
+                      className={`py-1.5 px-1.5 text-xs font-semibold rounded transition-colors cursor-pointer ${
+                        generationMode === 'indirect'
+                          ? 'bg-[#C85A32] text-white shadow-xs'
+                          : 'text-[#585651] hover:text-[#1A1917]'
+                      }`}
+                    >
+                      Indirect (Armstrong)
+                    </button>
+                  </div>
+
+                  {generationMode === 'direct' ? (
+                    <div className="bg-white border border-[#E6E4DD] rounded-md p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono leading-tight">
+                        <span className="px-1.5 py-0.5 rounded bg-[#FAF9F6] border border-[#E6E4DD] text-[#1A1917] font-semibold whitespace-nowrap">
+                          m(t)
+                        </span>
+                        <span className="text-[#8A8882]">→</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#FAF9F6] border border-[#E6E4DD] text-[#585651] font-semibold whitespace-nowrap">
+                          Varactor C_v(t)
+                        </span>
+                        <span className="text-[#8A8882]">→</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#FBF4F0] border border-[#C85A32]/30 text-[#C85A32] font-bold whitespace-nowrap">
+                          VCO
+                        </span>
+                        <span className="text-[#8A8882]">→</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#FAF9F6] border border-[#E6E4DD] text-[#1A1917] font-semibold whitespace-nowrap">
+                          s(t)
+                        </span>
+                      </div>
+
+                      <div className="space-y-1 pt-1.5 border-t border-[#E6E4DD]/70">
+                        <div className="flex items-center justify-between gap-2 text-xs font-mono text-[#585651]">
+                          <span className="whitespace-nowrap">VCO Sensitivity (k_f)</span>
+                          <span className="font-bold text-[#C85A32] whitespace-nowrap shrink-0">
+                            {kf.toFixed(2)} Hz/V
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0.5"
+                          max="15.0"
+                          step="0.25"
+                          value={kf}
+                          onChange={(e) => handleKfChange(parseFloat(e.target.value))}
+                          aria-label="VCO Sensitivity k_f"
+                          className="w-full accent-[#C85A32] cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 pt-1.5 border-t border-[#E6E4DD]/70 text-[10.5px] font-mono text-[#585651]">
+                        <div className="space-y-0.5">
+                          <div className="text-[10px] text-[#75736E]">
+                            f_i(t) = f_c + k_f·m(t)
+                          </div>
+                          <div className="font-semibold text-[#1A1917] whitespace-nowrap">
+                            f_i(t) = {carrierFreq.toFixed(1)} + {kf.toFixed(2)}·m(t) Hz
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 whitespace-nowrap pt-0.5 border-t border-[#E6E4DD]/50">
+                          <span>f_min to f_max</span>
+                          <strong className="text-[#C85A32] shrink-0">
+                            {engineResults.fiMin.toFixed(1)} to {engineResults.fiMax.toFixed(1)} Hz
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-white border border-[#E6E4DD] rounded-md p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono leading-tight">
+                        <span className="px-1.5 py-0.5 rounded bg-[#FAF9F6] border border-[#E6E4DD] text-[#1A1917] font-semibold">
+                          m(t)
+                        </span>
+                        <span className="text-[#8A8882]">→</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#FAF9F6] border border-[#E6E4DD] text-[#585651] font-semibold">
+                          Integrator
+                        </span>
+                        <span className="text-[#8A8882]">→</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#FAF9F6] border border-[#E6E4DD] text-[#1A1917] font-semibold">
+                          Narrow-Band PM (Crystal Osc)
+                        </span>
+                        <span className="text-[#8A8882]">→</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#FBF4F0] border border-[#C85A32]/30 text-[#C85A32] font-bold">
+                          Freq Mult (×{armstrongN})
+                        </span>
+                        <span className="text-[#8A8882]">→</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#C85A32] text-white font-bold">
+                          WBFM
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5 pt-1.5 border-t border-[#E6E4DD]/70">
+                        <div className="flex items-center justify-between gap-2 text-xs font-mono text-[#585651]">
+                          <span className="whitespace-nowrap">Multiplier (n)</span>
+                          <span className="font-bold text-[#C85A32] whitespace-nowrap shrink-0">
+                            ×{armstrongN}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="1"
+                          max="25"
+                          step="1"
+                          value={armstrongN}
+                          onChange={(e) => setArmstrongN(parseInt(e.target.value, 10))}
+                          aria-label="Frequency Multiplier n"
+                          className="w-full accent-[#C85A32] cursor-pointer"
+                        />
+                        <div className="space-y-1 pt-1 border-t border-[#E6E4DD]/60 text-[10.5px] font-mono text-[#585651]">
+                          <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+                            <span>
+                              f_c&apos; = n·f_c ({armstrongN}×{armstrongFc0.toFixed(1)})
+                            </span>
+                            <strong className="text-[#1A1917] shrink-0">
+                              {effectiveCarrierFreq.toFixed(1)} Hz
+                            </strong>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+                            <span>
+                              β&apos; = n·β_1 ({armstrongN}×{armstrongBeta1.toFixed(2)})
+                            </span>
+                            <strong className="text-[#C85A32] shrink-0">
+                              {formattedBeta} rad
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
                 {/* Compact Lab Presets */}
-                <section className="space-y-2">
+                <section className="space-y-2 pt-4 border-t border-[#E6E4DD]">
                   <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#75736E]">
                     Lab Presets
                   </div>
@@ -2290,7 +2591,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
                       type="button"
                       onClick={() => handleApplyLabPreset('nbfm')}
                       className={`py-1.5 px-1.5 rounded border text-[11px] font-mono font-semibold transition-colors cursor-pointer text-center ${
-                        Math.abs(beta - 0.2) < 0.01
+                        Math.abs(effectiveBeta - 0.2) < 0.01
                           ? 'bg-[#C85A32] text-white border-[#C85A32]'
                           : 'bg-white text-[#1A1917] border-[#E6E4DD] hover:border-[#C85A32]/50'
                       }`}
@@ -2301,7 +2602,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
                       type="button"
                       onClick={() => handleApplyLabPreset('carrier_null')}
                       className={`py-1.5 px-1 rounded border text-[10.5px] font-mono font-semibold transition-colors cursor-pointer text-center leading-tight ${
-                        Math.abs(beta - 2.405) < 0.01
+                        Math.abs(effectiveBeta - 2.405) < 0.01
                           ? 'bg-[#C85A32] text-white border-[#C85A32]'
                           : 'bg-white text-[#1A1917] border-[#E6E4DD] hover:border-[#C85A32]/50'
                       }`}
@@ -2312,7 +2613,7 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
                       type="button"
                       onClick={() => handleApplyLabPreset('wbfm')}
                       className={`py-1.5 px-1.5 rounded border text-[11px] font-mono font-semibold transition-colors cursor-pointer text-center ${
-                        Math.abs(beta - 5.0) < 0.01
+                        Math.abs(effectiveBeta - 5.0) < 0.01
                           ? 'bg-[#C85A32] text-white border-[#C85A32]'
                           : 'bg-white text-[#1A1917] border-[#E6E4DD] hover:border-[#C85A32]/50'
                       }`}
@@ -2390,21 +2691,41 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[13px] font-mono text-[#585651]">
-                      <span>Carrier Frequency (f_c)</span>
-                      <span className="font-bold text-[#1A1917]">{carrierFreq.toFixed(1)} Hz</span>
+                  {generationMode === 'direct' ? (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[13px] font-mono text-[#585651]">
+                        <span>Carrier Frequency (f_c)</span>
+                        <span className="font-bold text-[#1A1917]">{carrierFreq.toFixed(1)} Hz</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="10"
+                        max="50"
+                        step="1"
+                        value={carrierFreq}
+                        onChange={(e) => setCarrierFreq(parseFloat(e.target.value))}
+                        className="w-full accent-[#C85A32] cursor-pointer"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min="10"
-                      max="50"
-                      step="1"
-                      value={carrierFreq}
-                      onChange={(e) => setCarrierFreq(parseFloat(e.target.value))}
-                      className="w-full accent-[#C85A32] cursor-pointer"
-                    />
-                  </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[13px] font-mono text-[#585651]">
+                        <span>Crystal Osc (f_c0)</span>
+                        <span className="font-bold text-[#1A1917]">
+                          {armstrongFc0.toFixed(1)} Hz → {effectiveCarrierFreq.toFixed(1)} Hz
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="1.0"
+                        max="10.0"
+                        step="0.5"
+                        value={armstrongFc0}
+                        onChange={(e) => setArmstrongFc0(parseFloat(e.target.value))}
+                        className="w-full accent-[#C85A32] cursor-pointer"
+                      />
+                    </div>
+                  )}
                 </section>
 
                 {/* Modulation Settings */}
@@ -2445,37 +2766,68 @@ export const FmModulationModule: React.FC<FmModulationModuleProps> = () => {
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[13px] font-mono text-[#585651]">
-                      <span>Frequency Sensitivity (k_f)</span>
-                      <span className="font-bold text-[#C85A32]">{kf.toFixed(2)} Hz/V</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0.5"
-                      max="15.0"
-                      step="0.25"
-                      value={kf}
-                      onChange={(e) => handleKfChange(parseFloat(e.target.value))}
-                      className="w-full accent-[#C85A32] cursor-pointer"
-                    />
-                  </div>
+                  {generationMode === 'direct' ? (
+                    <>
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[13px] font-mono text-[#585651]">
+                          <span>Frequency Sensitivity (k_f)</span>
+                          <span className="font-bold text-[#C85A32]">{kf.toFixed(2)} Hz/V</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0.5"
+                          max="15.0"
+                          step="0.25"
+                          value={kf}
+                          onChange={(e) => handleKfChange(parseFloat(e.target.value))}
+                          className="w-full accent-[#C85A32] cursor-pointer"
+                        />
+                      </div>
 
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[13px] font-mono text-[#585651]">
-                      <span>Modulation Index (β)</span>
-                      <span className="font-bold text-[#C85A32]">{formattedBeta}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0.1"
-                      max="10.0"
-                      step="0.05"
-                      value={Math.min(10.0, beta)}
-                      onChange={(e) => handleBetaChange(parseFloat(e.target.value))}
-                      className="w-full accent-[#C85A32] cursor-pointer"
-                    />
-                  </div>
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[13px] font-mono text-[#585651]">
+                          <span>Modulation Index (β)</span>
+                          <span className="font-bold text-[#C85A32]">{formattedBeta}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="10.0"
+                          step="0.05"
+                          value={Math.min(10.0, beta)}
+                          onChange={(e) => handleBetaChange(parseFloat(e.target.value))}
+                          className="w-full accent-[#C85A32] cursor-pointer"
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[13px] font-mono text-[#585651]">
+                          <span>NBPM Index (β_1)</span>
+                          <span className="font-bold text-[#C85A32]">
+                            {armstrongBeta1.toFixed(3)} rad
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0.02"
+                          max="0.45"
+                          step="0.005"
+                          value={armstrongBeta1}
+                          onChange={(e) => setArmstrongBeta1(parseFloat(e.target.value))}
+                          className="w-full accent-[#C85A32] cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between px-2.5 py-1.5 rounded bg-white border border-[#E6E4DD] text-xs font-mono">
+                        <span className="text-[#585651]">Output β&apos; = n·β_1</span>
+                        <span className="font-bold text-[#C85A32]">
+                          {formattedBeta} ({engineResults.isNarrowband ? 'NBFM' : 'WBFM'})
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </section>
 
                 {/* Display Window */}
