@@ -66,6 +66,7 @@ export default function Module6_EulerSignals({
   const [thetaDeg, setThetaDeg] = useState(45); // 0 to 360 degrees
   const [amplitude, setAmplitude] = useState(1.0); // 0.2 to 1.5 (1.0 = Unit Circle)
   const [omega, setOmega] = useState(2.0); // 0.5 to 6.0 rad/s
+  const [dampingRate, setDampingRate] = useState(0.0); // -1.0 to +0.6 (1/s), σ in e^((σ+jω)t) = e^(σt)e^(jωt)
 
   // Mode 1 (Euler's Identity) Overlays
   const [showProjections, setShowProjections] = useState(true);
@@ -196,8 +197,9 @@ export default function Module6_EulerSignals({
     setThetaDeg(45);
     setAmplitude(1.0);
     setOmega(2.0);
+    setDampingRate(0.0);
     setAxialRate(0.85);
-    setAnnouncement('Reset phasor to 45 degrees, amplitude 1.0, angular velocity 2.0 radians per second, and axial rate 0.85.');
+    setAnnouncement('Reset phasor to 45 degrees, amplitude 1.0, angular velocity 2.0 radians per second, damping 0.0, and axial rate 0.85.');
   }, []);
 
   const handleResetCamera = useCallback(() => {
@@ -216,11 +218,19 @@ export default function Module6_EulerSignals({
   const thetaRad = useMemo(() => (thetaDeg * Math.PI) / 180, [thetaDeg]);
   const cosVal = useMemo(() => Math.cos(thetaRad), [thetaRad]);
   const sinVal = useMemo(() => Math.sin(thetaRad), [thetaRad]);
-  const realPart = useMemo(() => amplitude * cosVal, [amplitude, cosVal]);
-  const imagPart = useMemo(() => amplitude * sinVal, [amplitude, sinVal]);
   const freqHz = useMemo(() => omega / (2 * Math.PI), [omega]);
   const periodSec = useMemo(() => 1 / (freqHz || 0.001), [freqHz]);
   const equivalentTimeSec = useMemo(() => thetaRad / (omega || 1), [thetaRad, omega]);
+  const isDampingActive = Math.abs(dampingRate) >= 0.005;
+  const dampingEnv = useMemo(
+    () => (isDampingActive ? Math.exp(dampingRate * equivalentTimeSec) : 1.0),
+    [isDampingActive, dampingRate, equivalentTimeSec]
+  );
+  const instAmplitude = useMemo(() => amplitude * dampingEnv, [amplitude, dampingEnv]);
+  const unitRealPart = useMemo(() => amplitude * cosVal, [amplitude, cosVal]);
+  const unitImagPart = useMemo(() => amplitude * sinVal, [amplitude, sinVal]);
+  const realPart = useMemo(() => instAmplitude * cosVal, [instAmplitude, cosVal]);
+  const imagPart = useMemo(() => instAmplitude * sinVal, [instAmplitude, sinVal]);
 
   const piFractionLatex = useMemo(() => {
     const deg = ((Math.round(thetaDeg) % 360) + 360) % 360;
@@ -249,19 +259,28 @@ export default function Module6_EulerSignals({
   // Beginner-friendly live insight
   const beginnerInsight = useMemo(() => {
     const rounded = Math.round(thetaDeg) % 360;
+    const dampNote = !isDampingActive
+      ? ''
+      : dampingRate < 0
+      ? ` With damping σ = ${dampingRate.toFixed(2)}, the exponential factor e^(σt) damps the spiral inward toward zero.`
+      : ` With growth σ = +${dampingRate.toFixed(2)}, the exponential factor e^(σt) causes the spiral to grow outward.`;
+
     if (labMode === '3d') {
       const axialNote =
         Math.abs(axialRate) < 0.01
-          ? ' Currently a = 0: z(t) = 0 collapses the trajectory into a flat circular rotation of radius A in the XY plane.'
+          ? ' Currently a = 0: z(t) = 0 collapses the helix into a flat XY plane trajectory.'
           : axialRate > 0
-          ? ` Currently a = +${axialRate.toFixed(2)}: constant-radius helix extends along +Z (z(t) = at).`
-          : ` Currently a = ${axialRate.toFixed(2)}: constant-radius helix extends along −Z (z(t) = at).`;
+          ? ` Currently a = +${axialRate.toFixed(2)}: trajectory extends along +Z (z(t) = at).`
+          : ` Currently a = ${axialRate.toFixed(2)}: trajectory extends along −Z (z(t) = at).`;
       if (show3DNegHelix) {
-        return `3D ±ω Superposition: Counter-rotating half-amplitude helices (${amplitude.toFixed(1)}/2)·e^(+jωt) and (${amplitude.toFixed(1)}/2)·e^(−jωt) progress along z(t) = a·t and cancel along Im = 0 to leave the pure real ${synthesisTarget === 'cosine' ? 'cos(ωt)' : 'sin(ωt)'} wave.${axialNote}`;
+        return `3D ±ω Superposition: Counter-rotating helices (${amplitude.toFixed(1)}/2)·e^((σ+jω)t) and (${amplitude.toFixed(1)}/2)·e^((σ−jω)t) progress along z(t) = a·t and cancel along Im = 0 to leave ${synthesisTarget === 'cosine' ? 'e^(σt)cos(ωt)' : 'e^(σt)sin(ωt)'}.${axialNote}${dampNote}`;
       }
-      return `Parametric Euler Helix: x(t) = A·cos(ωt), y(t) = A·sin(ωt), z(t) = a·t maintains constant radius A while a controls pitch & direction along Z.${axialNote}`;
+      return `Generalized 3D Euler Signal: A·e^((σ+jω)t) = A·e^(σt)·e^(jωt) with z(t) = a·t.${axialNote}${dampNote}`;
     }
     if (labMode === 'euler') {
+      if (isDampingActive) {
+        return `Complex Exponential Spiral: A·e^(σt)·e^(jθ) currently has radius |z(t)| = ${instAmplitude.toFixed(2)} at t = ${equivalentTimeSec.toFixed(2)} s.${dampNote}`;
+      }
       if (rounded === 0) {
         return 'At θ = 0°, the phasor lies completely on the positive Real axis: cos(0°) = +1 and sin(0°) = 0.';
       }
@@ -278,10 +297,10 @@ export default function Module6_EulerSignals({
     }
 
     if (synthesisTarget === 'cosine') {
-      return `The +ω vector (${(0.5 * realPart).toFixed(2)} + j${(0.5 * imagPart).toFixed(2)}) and −ω vector (${(0.5 * realPart).toFixed(2)} − j${(0.5 * imagPart).toFixed(2)}) project equal and opposite ±Im waves to the right (canceling to 0), while their combined sum drops straight down into ${realPart.toFixed(3)} = r·cos(ωt).`;
+      return `The +ω vector (${(0.5 * realPart).toFixed(2)} + j${(0.5 * imagPart).toFixed(2)}) and −ω vector (${(0.5 * realPart).toFixed(2)} − j${(0.5 * imagPart).toFixed(2)}) cancel horizontally to Im = 0 while their real sum forms ${realPart.toFixed(3)} = |z(t)|·cos(ωt).${dampNote}`;
     }
-    return `For sin(ωt) = (e^(+jωt) − e^(−jωt)) / (2j), the ±Im components still cancel horizontally to 0 while the combined real wave streams downward as ${imagPart.toFixed(3)} = r·sin(ωt).`;
-  }, [thetaDeg, labMode, cosVal, sinVal, realPart, imagPart, synthesisTarget, amplitude, axialRate, show3DNegHelix]);
+    return `For sin(ωt) = (e^(+jωt) − e^(−jωt)) / (2j), the ±Im components cancel horizontally to 0 while the combined real wave streams downward as ${imagPart.toFixed(3)} = |z(t)|·sin(ωt).${dampNote}`;
+  }, [thetaDeg, labMode, cosVal, sinVal, realPart, imagPart, synthesisTarget, amplitude, axialRate, show3DNegHelix, isDampingActive, dampingRate, instAmplitude, equivalentTimeSec]);
 
   // ---------------------------------------------------------------------------
   // Mode 1 Geometry: Orthographic Circle -> Sin(θ) Rightward & Cos(θ) Downward
@@ -294,13 +313,25 @@ export default function Module6_EulerSignals({
 
     const cx = 186;
     const cy = 166;
-    const scale = 92; // 1.0 unit = 92px (max 1.5 -> 138px)
+    const maxPlotR = 3.2 * amplitude;
+    const clampEnv = (val) => Math.min(maxPlotR, val);
 
-    const tipX = cx + realPart * scale;
-    const tipY = cy - imagPart * scale;
-    const conjY = cy + imagPart * scale;
+    const endCycleTime = (2 * Math.PI) / (omega || 1);
+    const maxVisibleR =
+      isDampingActive && dampingRate > 0
+        ? Math.max(1.5, Math.min(2.65, amplitude * Math.exp(dampingRate * endCycleTime)))
+        : Math.max(1.5, amplitude);
+    const scale = Math.min(92, 134 / maxVisibleR);
 
-    const arcR = 30;
+    const tipPlotR = clampEnv(instAmplitude);
+    const tipPlotReal = tipPlotR * cosVal;
+    const tipPlotImag = tipPlotR * sinVal;
+
+    const tipX = cx + tipPlotReal * scale;
+    const tipY = cy - tipPlotImag * scale;
+    const conjY = cy + tipPlotImag * scale;
+
+    const arcR = Math.min(30, Math.max(10, tipPlotR * scale * 0.55));
     const arcEndX = cx + arcR * cosVal;
     const arcEndY = cy - arcR * sinVal;
     const largeArc = thetaDeg > 180 ? 1 : 0;
@@ -314,22 +345,70 @@ export default function Module6_EulerSignals({
     const cosWaveY0 = 342;
     const cosWaveH = 152;
 
-    const samples = 140;
+    // 2.2-turn spiral curve on the Argand plane when dampingRate != 0
+    let spiralFullPath = '';
+    let spiralActivePath = '';
+    if (isDampingActive) {
+      const spiralTurns = 2.2;
+      const spiralSamples = 220;
+      const totalPhi = spiralTurns * 2 * Math.PI;
+      for (let i = 0; i <= spiralSamples; i++) {
+        const phi = (i / spiralSamples) * totalPhi;
+        const tPhi = phi / (omega || 1);
+        const rPhi = clampEnv(amplitude * Math.exp(dampingRate * tPhi));
+        const px = cx + rPhi * Math.cos(phi) * scale;
+        const py = cy - rPhi * Math.sin(phi) * scale;
+        spiralFullPath += `${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)} `;
+      }
+
+      const activeSamples = Math.max(12, Math.round((thetaRad / (2 * Math.PI)) * 90));
+      for (let i = 0; i <= activeSamples; i++) {
+        const phi = (i / activeSamples) * thetaRad;
+        const tPhi = phi / (omega || 1);
+        const rPhi = clampEnv(amplitude * Math.exp(dampingRate * tPhi));
+        const px = cx + rPhi * Math.cos(phi) * scale;
+        const py = cy - rPhi * Math.sin(phi) * scale;
+        spiralActivePath += `${i === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)} `;
+      }
+    }
+
+    const samples = 160;
     let sinUnrollPath = '';
     let cosUnrollPath = '';
+    let sinEnvUpperPath = '';
+    let sinEnvLowerPath = '';
+    let cosEnvRightPath = '';
+    let cosEnvLeftPath = '';
 
     for (let i = 0; i <= samples; i++) {
       const frac = i / samples;
-      const lagRad = frac * 2 * Math.PI;
-      const angleAtPoint = thetaRad - lagRad;
+      const angleAtPoint = isDampingActive
+        ? thetaRad + frac * 2 * Math.PI
+        : thetaRad - frac * 2 * Math.PI;
+      const tPoint = isDampingActive ? equivalentTimeSec + frac * periodSec : 0;
+      const envAtPoint = isDampingActive
+        ? clampEnv(amplitude * Math.exp(dampingRate * tPoint))
+        : amplitude;
 
       const sx = sinWaveX0 + frac * sinWaveW;
-      const sy = cy - amplitude * Math.sin(angleAtPoint) * scale;
+      const sy = cy - envAtPoint * Math.sin(angleAtPoint) * scale;
       sinUnrollPath += `${i === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy.toFixed(1)} `;
 
       const cyPos = cosWaveY0 + frac * cosWaveH;
-      const cxPos = cx + amplitude * Math.cos(angleAtPoint) * scale;
+      const cxPos = cx + envAtPoint * Math.cos(angleAtPoint) * scale;
       cosUnrollPath += `${i === 0 ? 'M' : 'L'} ${cxPos.toFixed(1)} ${cyPos.toFixed(1)} `;
+
+      if (isDampingActive) {
+        const syUp = cy - envAtPoint * scale;
+        const syLow = cy + envAtPoint * scale;
+        sinEnvUpperPath += `${i === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${syUp.toFixed(1)} `;
+        sinEnvLowerPath += `${i === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${syLow.toFixed(1)} `;
+
+        const cxRight = cx + envAtPoint * scale;
+        const cxLeft = cx - envAtPoint * scale;
+        cosEnvRightPath += `${i === 0 ? 'M' : 'L'} ${cxRight.toFixed(1)} ${cyPos.toFixed(1)} `;
+        cosEnvLeftPath += `${i === 0 ? 'M' : 'L'} ${cxLeft.toFixed(1)} ${cyPos.toFixed(1)} `;
+      }
     }
 
     return {
@@ -343,15 +422,35 @@ export default function Module6_EulerSignals({
       tipX,
       tipY,
       conjY,
+      tipPlotReal,
+      tipPlotImag,
       angleArcPath,
+      spiralFullPath,
+      spiralActivePath,
       sinWaveX0,
       sinWaveW,
       cosWaveY0,
       cosWaveH,
       sinUnrollPath,
       cosUnrollPath,
+      sinEnvUpperPath,
+      sinEnvLowerPath,
+      cosEnvRightPath,
+      cosEnvLeftPath,
     };
-  }, [realPart, imagPart, cosVal, sinVal, thetaDeg, thetaRad, amplitude]);
+  }, [
+    cosVal,
+    sinVal,
+    thetaDeg,
+    thetaRad,
+    amplitude,
+    omega,
+    periodSec,
+    equivalentTimeSec,
+    dampingRate,
+    isDampingActive,
+    instAmplitude,
+  ]);
 
   // Interactive Pointer Dragging on the Argand Circle
   const updatePhasorFromPointer = useCallback(
@@ -406,9 +505,18 @@ export default function Module6_EulerSignals({
     // Top-Left Quadrant: Same circle geometry as Mode 1
     const cx = 186;
     const cy = 166;
-    const scale = 92;
+    const maxPlotR = 3.2 * amplitude;
+    const clampEnv = (val) => Math.min(maxPlotR, val);
 
-    const halfA = amplitude * 0.5;
+    const endCycleTime = (2 * Math.PI) / (omega || 1);
+    const maxVisibleR =
+      isDampingActive && dampingRate > 0
+        ? Math.max(1.5, Math.min(2.65, amplitude * Math.exp(dampingRate * endCycleTime)))
+        : Math.max(1.5, amplitude);
+    const scale = Math.min(92, 134 / maxVisibleR);
+
+    const tipPlotR = clampEnv(instAmplitude);
+    const halfA = tipPlotR * 0.5;
     let vpRe, vpIm, vmRe, vmIm;
     if (synthesisTarget === 'cosine') {
       vpRe = halfA * cosVal;
@@ -440,22 +548,30 @@ export default function Module6_EulerSignals({
     const downWaveY0 = 342;
     const downWaveH = 152;
 
-    const samples = 140;
+    const samples = 160;
     let posImUnrollPath = '';
     let negImUnrollPath = '';
     let sumRealUnrollPath = '';
     let halfRealUnrollPath = '';
+    let sumEnvRightPath = '';
+    let sumEnvLeftPath = '';
 
     for (let i = 0; i <= samples; i++) {
       const frac = i / samples;
-      const lagRad = frac * 2 * Math.PI;
-      const angle = thetaRad - lagRad;
+      const angle = isDampingActive
+        ? thetaRad + frac * 2 * Math.PI
+        : thetaRad - frac * 2 * Math.PI;
+      const tPoint = isDampingActive ? equivalentTimeSec + frac * periodSec : 0;
+      const envAtPoint = isDampingActive
+        ? clampEnv(amplitude * Math.exp(dampingRate * tPoint))
+        : amplitude;
+      const halfEnvAtPoint = envAtPoint * 0.5;
 
       const imPosVal =
-        synthesisTarget === 'cosine' ? halfA * Math.sin(angle) : -halfA * Math.cos(angle);
+        synthesisTarget === 'cosine' ? halfEnvAtPoint * Math.sin(angle) : -halfEnvAtPoint * Math.cos(angle);
       const imNegVal = -imPosVal;
       const realSumVal =
-        synthesisTarget === 'cosine' ? amplitude * Math.cos(angle) : amplitude * Math.sin(angle);
+        synthesisTarget === 'cosine' ? envAtPoint * Math.cos(angle) : envAtPoint * Math.sin(angle);
       const realHalfVal = realSumVal * 0.5;
 
       // Rightward imaginary cancellation traces (exact Y alignment with vpY and vmY!)
@@ -471,6 +587,11 @@ export default function Module6_EulerSignals({
       const cxHalf = cx + realHalfVal * scale;
       sumRealUnrollPath += `${i === 0 ? 'M' : 'L'} ${cxSum.toFixed(1)} ${cyPos.toFixed(1)} `;
       halfRealUnrollPath += `${i === 0 ? 'M' : 'L'} ${cxHalf.toFixed(1)} ${cyPos.toFixed(1)} `;
+
+      if (isDampingActive) {
+        sumEnvRightPath += `${i === 0 ? 'M' : 'L'} ${(cx + envAtPoint * scale).toFixed(1)} ${cyPos.toFixed(1)} `;
+        sumEnvLeftPath += `${i === 0 ? 'M' : 'L'} ${(cx - envAtPoint * scale).toFixed(1)} ${cyPos.toFixed(1)} `;
+      }
     }
 
     // Bottom-Right Quadrant: Two-Sided Frequency Spectrum (-f0 and +f0)
@@ -480,7 +601,7 @@ export default function Module6_EulerSignals({
     const specBaseY = 466;
     const specMaxH = 74;
     const stemOffset = 42 + (omega / 6.0) * 168;
-    const stemHeight = (halfA / 0.75) * specMaxH;
+    const stemHeight = ((amplitude * 0.5) / 0.75) * specMaxH;
 
     return {
       svgW,
@@ -491,6 +612,7 @@ export default function Module6_EulerSignals({
       cy,
       scale,
       halfA,
+      baseHalfA: amplitude * 0.5,
       vpRe,
       vpIm,
       vmRe,
@@ -511,6 +633,8 @@ export default function Module6_EulerSignals({
       negImUnrollPath,
       sumRealUnrollPath,
       halfRealUnrollPath,
+      sumEnvRightPath,
+      sumEnvLeftPath,
       specX0,
       specW,
       specMidX,
@@ -518,7 +642,19 @@ export default function Module6_EulerSignals({
       stemOffset,
       stemHeight,
     };
-  }, [amplitude, cosVal, sinVal, thetaRad, omega, synthesisTarget]);
+  }, [
+    amplitude,
+    cosVal,
+    sinVal,
+    thetaRad,
+    omega,
+    periodSec,
+    equivalentTimeSec,
+    dampingRate,
+    isDampingActive,
+    instAmplitude,
+    synthesisTarget,
+  ]);
 
   // ---------------------------------------------------------------------------
   // Mode 3: 3D Complex Exponential Helix Canvas Renderer (Auto-Fit & Dual Mode)
@@ -573,8 +709,16 @@ export default function Module6_EulerSignals({
       const cosP = Math.cos(pitchRad);
       const sinP = Math.sin(pitchRad);
 
-      // Constant radius A = amplitude; Z-axis extends linearly via z(t) = a * t around z = 0
-      const wallExtent = Math.max(1.1, amplitude * 1.1);
+      // Exponential amplitude envelope A * e^(σt) along the helix
+      const totalRad = helixTurns * 2 * Math.PI;
+      const tHelixSpan = totalRad / Math.max(0.5, omega);
+      const maxCapEnv = 3.2 * amplitude;
+      const envAtFrac = (frac) => {
+        if (!isDampingActive) return amplitude;
+        return Math.min(maxCapEnv, amplitude * Math.exp(dampingRate * frac * tHelixSpan));
+      };
+      const maxEnvInHelix = isDampingActive && dampingRate > 0 ? Math.max(amplitude, envAtFrac(1.0)) : amplitude;
+      const wallExtent = Math.max(1.1, maxEnvInHelix * 1.08);
 
       // Safe unobstructed drawing rect (reserves room below for floating sticky bar in fullscreen)
       const padX = Math.max(24, width * 0.035);
@@ -623,7 +767,7 @@ export default function Module6_EulerSignals({
 
       // Strictly rotation-invariant scale so rotating Yaw/Pitch NEVER changes visual size
       const refHalfX = inFs ? baseZHalf * 1.05 : baseZHalf + 0.2;
-      const refRadius = 1.42;
+      const refRadius = Math.max(1.42, maxEnvInHelix * 1.12);
       const refSpanX = 2 * Math.hypot(refHalfX, refRadius);
       const refSpanY = 2 * (refRadius * 1.45);
       const baseScale = Math.min(availW / refSpanX, availH / refSpanY) * 0.96 * camZoom;
@@ -776,24 +920,40 @@ export default function Module6_EulerSignals({
         ctx.setLineDash([]);
       }
 
-      // 3. Sample Constant-Radius Helices & Projections: x(t) = A cos(ωt), y(t) = A sin(ωt), z(t) = a t
+      // 3. Sample Helices & Projections: x(t) = A e^(σt) cos(ωt), y(t) = A e^(σt) sin(ωt), z(t) = a t
       const steps = Math.round(110 * helixTurns);
-      const totalRad = helixTurns * 2 * Math.PI;
       const origin3D = project(zOrigin, 0, 0);
 
       if (!show3DNegHelix) {
         // =====================================================================
-        // 3D SUB-MODE A: PARAMETRIC EULER HELIX (x=A cos ωt, y=A sin ωt, z=at)
+        // 3D SUB-MODE A: GENERALIZED EULER HELIX (e^((σ+jω)t), z = at)
         // =====================================================================
         if (show3DCosWall) {
+          if (isDampingActive && Math.abs(axialRate) > 0.01) {
+            ctx.strokeStyle = isDark ? 'rgba(226, 115, 74, 0.36)' : 'rgba(200, 90, 50, 0.32)';
+            ctx.lineWidth = 1.1;
+            ctx.setLineDash([4, 3]);
+            for (const sign of [1, -1]) {
+              ctx.beginPath();
+              for (let i = 0; i <= steps; i++) {
+                const frac = i / steps;
+                const pt = project(zAtFrac(frac), sign * envAtFrac(frac), -wallExtent);
+                if (i === 0) ctx.moveTo(pt.x, pt.y);
+                else ctx.lineTo(pt.x, pt.y);
+              }
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
+          }
+
           ctx.strokeStyle = ct.terracotta;
           ctx.lineWidth = 2.4;
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
             const zCoord = zAtFrac(frac);
-            const ang = thetaRad - frac * totalRad;
-            const pt = project(zCoord, amplitude * Math.cos(ang), -wallExtent);
+            const ang = isDampingActive ? thetaRad + frac * totalRad : thetaRad - frac * totalRad;
+            const pt = project(zCoord, envAtFrac(frac) * Math.cos(ang), -wallExtent);
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
@@ -803,19 +963,40 @@ export default function Module6_EulerSignals({
           ctx.fillStyle = ct.terracotta;
           ctx.font = '700 10.5px "JetBrains Mono", monospace';
           ctx.textAlign = axialRate < 0 ? 'right' : 'left';
-          ctx.fillText('x(t) = A·cos(ωt)', floorLabelPt.x + (axialRate < 0 ? -6 : 6), floorLabelPt.y + 12);
+          ctx.fillText(
+            isDampingActive ? 'x(t) = A·e^(σt)·cos(ωt)' : 'x(t) = A·cos(ωt)',
+            floorLabelPt.x + (axialRate < 0 ? -6 : 6),
+            floorLabelPt.y + 12
+          );
           ctx.textAlign = 'left';
         }
 
         if (show3DSinWall) {
+          if (isDampingActive && Math.abs(axialRate) > 0.01) {
+            ctx.strokeStyle = isDark ? 'rgba(108, 166, 196, 0.36)' : 'rgba(59, 103, 128, 0.32)';
+            ctx.lineWidth = 1.1;
+            ctx.setLineDash([4, 3]);
+            for (const sign of [1, -1]) {
+              ctx.beginPath();
+              for (let i = 0; i <= steps; i++) {
+                const frac = i / steps;
+                const pt = project(zAtFrac(frac), -wallExtent, sign * envAtFrac(frac));
+                if (i === 0) ctx.moveTo(pt.x, pt.y);
+                else ctx.lineTo(pt.x, pt.y);
+              }
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
+          }
+
           ctx.strokeStyle = ct.slateBlue;
           ctx.lineWidth = 2.4;
           ctx.beginPath();
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
             const zCoord = zAtFrac(frac);
-            const ang = thetaRad - frac * totalRad;
-            const pt = project(zCoord, -wallExtent, amplitude * Math.sin(ang));
+            const ang = isDampingActive ? thetaRad + frac * totalRad : thetaRad - frac * totalRad;
+            const pt = project(zCoord, -wallExtent, envAtFrac(frac) * Math.sin(ang));
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
           }
@@ -825,51 +1006,59 @@ export default function Module6_EulerSignals({
           ctx.fillStyle = ct.slateBlue;
           ctx.font = '700 10.5px "JetBrains Mono", monospace';
           ctx.textAlign = axialRate < 0 ? 'right' : 'left';
-          ctx.fillText('y(t) = A·sin(ωt)', wallLabelPt.x + (axialRate < 0 ? -6 : 6), wallLabelPt.y - 6);
+          ctx.fillText(
+            isDampingActive ? 'y(t) = A·e^(σt)·sin(ωt)' : 'y(t) = A·sin(ωt)',
+            wallLabelPt.x + (axialRate < 0 ? -6 : 6),
+            wallLabelPt.y - 6
+          );
           ctx.textAlign = 'left';
         }
 
-        // Primary 3D Constant-Radius Helix
+        // Primary 3D Euler Helix / Damped-or-Growing Spiral
         ctx.strokeStyle = ct.ink;
         ctx.lineWidth = 3.2;
         ctx.beginPath();
         for (let i = 0; i <= steps; i++) {
           const frac = i / steps;
           const zCoord = zAtFrac(frac);
-          const ang = thetaRad - frac * totalRad;
-          const pt = project(zCoord, amplitude * Math.cos(ang), amplitude * Math.sin(ang));
+          const ang = isDampingActive ? thetaRad + frac * totalRad : thetaRad - frac * totalRad;
+          const env = envAtFrac(frac);
+          const pt = project(zCoord, env * Math.cos(ang), env * Math.sin(ang));
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
         }
         ctx.stroke();
 
-        // Subtle terminal ring & end point when a != 0 so axial extension is crisp
-        if (Math.abs(axialRate) > 0.01) {
-          ctx.strokeStyle = isDark ? 'rgba(148, 144, 134, 0.32)' : 'rgba(138, 136, 130, 0.32)';
-          ctx.lineWidth = 1;
-          ctx.setLineDash([2, 3]);
-          ctx.beginPath();
-          for (let i = 0; i <= 48; i++) {
-            const a = (i / 48) * 2 * Math.PI;
-            const pt = project(zEnd, amplitude * Math.cos(a), amplitude * Math.sin(a));
-            if (i === 0) ctx.moveTo(pt.x, pt.y);
-            else ctx.lineTo(pt.x, pt.y);
+        // Subtle terminal ring & end point when a != 0 or damping is active
+        if (Math.abs(axialRate) > 0.01 || isDampingActive) {
+          const endEnv = envAtFrac(1.0);
+          if (endEnv > 0.02) {
+            ctx.strokeStyle = isDark ? 'rgba(148, 144, 134, 0.32)' : 'rgba(138, 136, 130, 0.32)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2, 3]);
+            ctx.beginPath();
+            for (let i = 0; i <= 48; i++) {
+              const a = (i / 48) * 2 * Math.PI;
+              const pt = project(zEnd, endEnv * Math.cos(a), endEnv * Math.sin(a));
+              if (i === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
           }
-          ctx.stroke();
-          ctx.setLineDash([]);
 
-          const endAng = thetaRad - totalRad;
-          const endTip = project(zEnd, amplitude * Math.cos(endAng), amplitude * Math.sin(endAng));
+          const endAng = isDampingActive ? thetaRad + totalRad : thetaRad - totalRad;
+          const endTip = project(zEnd, endEnv * Math.cos(endAng), endEnv * Math.sin(endAng));
           ctx.fillStyle = ct.ink;
           ctx.beginPath();
           ctx.arc(endTip.x, endTip.y, 4, 0, 2 * Math.PI);
           ctx.fill();
         }
 
-        // Rotating Phasor & Drop-Lines in the z = 0 XY plane
-        const tip3D = project(zOrigin, realPart, imagPart);
-        const floorDrop = project(zOrigin, realPart, -wallExtent);
-        const wallDrop = project(zOrigin, -wallExtent, imagPart);
+        // Rotating Phasor & Drop-Lines in the z = 0 XY plane (t = 0 slice -> radius A)
+        const tip3D = project(zOrigin, unitRealPart, unitImagPart);
+        const floorDrop = project(zOrigin, unitRealPart, -wallExtent);
+        const wallDrop = project(zOrigin, -wallExtent, unitImagPart);
 
         if (show3DCosWall) {
           ctx.strokeStyle = ct.terracotta;
@@ -921,22 +1110,25 @@ export default function Module6_EulerSignals({
         // =====================================================================
         // 3D SUB-MODE B: POSITIVE (+ω) & NEGATIVE (−ω) COUNTER-HELICES
         // =====================================================================
-        const sampleAtAngle = (ang) => {
+        const sampleAtFrac = (frac) => {
+          const ang = isDampingActive ? thetaRad + frac * totalRad : thetaRad - frac * totalRad;
+          const env = envAtFrac(frac);
+          const halfEnv = env * 0.5;
           if (synthesisTarget === 'cosine') {
             return {
-              pRe: halfA * Math.cos(ang),
-              pIm: halfA * Math.sin(ang),
-              mRe: halfA * Math.cos(ang),
-              mIm: -halfA * Math.sin(ang),
-              sumRe: amplitude * Math.cos(ang),
+              pRe: halfEnv * Math.cos(ang),
+              pIm: halfEnv * Math.sin(ang),
+              mRe: halfEnv * Math.cos(ang),
+              mIm: -halfEnv * Math.sin(ang),
+              sumRe: env * Math.cos(ang),
             };
           }
           return {
-            pRe: halfA * Math.sin(ang),
-            pIm: -halfA * Math.cos(ang),
-            mRe: halfA * Math.sin(ang),
-            mIm: halfA * Math.cos(ang),
-            sumRe: amplitude * Math.sin(ang),
+            pRe: halfEnv * Math.sin(ang),
+            pIm: -halfEnv * Math.cos(ang),
+            mRe: halfEnv * Math.sin(ang),
+            mIm: halfEnv * Math.cos(ang),
+            sumRe: env * Math.sin(ang),
           };
         };
 
@@ -949,7 +1141,7 @@ export default function Module6_EulerSignals({
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
             const zCoord = zAtFrac(frac);
-            const s = sampleAtAngle(thetaRad - frac * totalRad);
+            const s = sampleAtFrac(frac);
             const pt = project(zCoord, s.sumRe, -wallExtent);
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
@@ -967,7 +1159,7 @@ export default function Module6_EulerSignals({
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
             const zCoord = zAtFrac(frac);
-            const s = sampleAtAngle(thetaRad - frac * totalRad);
+            const s = sampleAtFrac(frac);
             const pt = project(zCoord, -wallExtent, s.pIm);
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
@@ -979,7 +1171,7 @@ export default function Module6_EulerSignals({
           for (let i = 0; i <= steps; i++) {
             const frac = i / steps;
             const zCoord = zAtFrac(frac);
-            const s = sampleAtAngle(thetaRad - frac * totalRad);
+            const s = sampleAtFrac(frac);
             const pt = project(zCoord, -wallExtent, s.mIm);
             if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
@@ -996,7 +1188,7 @@ export default function Module6_EulerSignals({
         for (let i = 0; i <= steps; i += rungStride) {
           const frac = i / steps;
           const zCoord = zAtFrac(frac);
-          const s = sampleAtAngle(thetaRad - frac * totalRad);
+          const s = sampleAtFrac(frac);
           const pA = project(zCoord, s.pRe, s.pIm);
           const pB = project(zCoord, s.mRe, s.mIm);
           ctx.beginPath();
@@ -1006,28 +1198,28 @@ export default function Module6_EulerSignals({
         }
         ctx.setLineDash([]);
 
-        // Negative frequency helix (A/2)·e^(-jωt)
+        // Negative frequency helix (A/2)·e^((σ-jω)t)
         ctx.strokeStyle = ct.slateBlue;
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         for (let i = 0; i <= steps; i++) {
           const frac = i / steps;
           const zCoord = zAtFrac(frac);
-          const s = sampleAtAngle(thetaRad - frac * totalRad);
+          const s = sampleAtFrac(frac);
           const pt = project(zCoord, s.mRe, s.mIm);
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
         }
         ctx.stroke();
 
-        // Positive frequency helix (A/2)·e^(+jωt)
+        // Positive frequency helix (A/2)·e^((σ+jω)t)
         ctx.strokeStyle = ct.terracotta;
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         for (let i = 0; i <= steps; i++) {
           const frac = i / steps;
           const zCoord = zAtFrac(frac);
-          const s = sampleAtAngle(thetaRad - frac * totalRad);
+          const s = sampleAtFrac(frac);
           const pt = project(zCoord, s.pRe, s.pIm);
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
@@ -1042,7 +1234,7 @@ export default function Module6_EulerSignals({
         for (let i = 0; i <= steps; i++) {
           const frac = i / steps;
           const zCoord = zAtFrac(frac);
-          const s = sampleAtAngle(thetaRad - frac * totalRad);
+          const s = sampleAtFrac(frac);
           const pt = project(zCoord, s.sumRe, 0);
           if (i === 0) ctx.moveTo(pt.x, pt.y);
           else ctx.lineTo(pt.x, pt.y);
@@ -1061,7 +1253,7 @@ export default function Module6_EulerSignals({
         ctx.textAlign = 'left';
 
         // Front slice vectors at z = 0 (+ω, −ω, parallelogram, & Emerald Real Sum)
-        const nowSample = sampleAtAngle(thetaRad);
+        const nowSample = sampleAtFrac(0);
         const vp3D = project(zOrigin, nowSample.pRe, nowSample.pIm);
         const vm3D = project(zOrigin, nowSample.mRe, nowSample.mIm);
         const sum3D = project(zOrigin, nowSample.sumRe, 0);
@@ -1145,9 +1337,12 @@ export default function Module6_EulerSignals({
       axialRate,
       helixOutwardSpan,
       amplitude,
+      omega,
+      dampingRate,
+      isDampingActive,
       thetaRad,
-      realPart,
-      imagPart,
+      unitRealPart,
+      unitImagPart,
       show3DCosWall,
       show3DSinWall,
       show3DNegHelix,
@@ -1443,26 +1638,30 @@ export default function Module6_EulerSignals({
                   <>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#1A1917]">
                       <span className="w-3 h-1 bg-[#1A1917] inline-block rounded" />
-                      <span>3D Helix (A·e^jωt, z = at)</span>
+                      <span>
+                        {isDampingActive
+                          ? `3D Spiral (A·e^(${dampingRate.toFixed(2)}t)·e^jωt, z = at)`
+                          : '3D Helix (A·e^jωt, z = at)'}
+                      </span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#C85A32]">
                       <span className="w-3 h-1 bg-[#C85A32] inline-block rounded" />
-                      <span>x(t) = A·cos(ωt) Floor</span>
+                      <span>{isDampingActive ? 'x(t) = A·e^(σt)cos(ωt) Floor' : 'x(t) = A·cos(ωt) Floor'}</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#3B6780]">
                       <span className="w-3 h-1 bg-[#3B6780] inline-block rounded" />
-                      <span>y(t) = A·sin(ωt) Wall</span>
+                      <span>{isDampingActive ? 'y(t) = A·e^(σt)sin(ωt) Wall' : 'y(t) = A·sin(ωt) Wall'}</span>
                     </span>
                   </>
                 ) : (
                   <>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#C85A32]">
                       <span className="w-3 h-1 bg-[#C85A32] inline-block rounded" />
-                      <span>+ω Helix (½A·e^+jωt)</span>
+                      <span>+ω Helix ({isDampingActive ? '½A·e^((σ+jω)t)' : '½A·e^+jωt'})</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#3B6780]">
                       <span className="w-3 h-1 bg-[#3B6780] inline-block rounded" />
-                      <span>−ω Helix (½A·e^−jωt)</span>
+                      <span>−ω Helix ({isDampingActive ? '½A·e^((σ−jω)t)' : '½A·e^−jωt'})</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#1E7B56]">
                       <span className="w-3 h-1 bg-[#1E7B56] inline-block rounded" />
@@ -1532,13 +1731,26 @@ export default function Module6_EulerSignals({
                 >
                   <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#585651" />
                 </marker>
+                <clipPath id={`euler-clip-circle-${inFullscreen ? 'fs' : 'norm'}`}>
+                  <rect x="20" y="26" width={g.divX - 24} height={g.divY - 30} />
+                </clipPath>
+                <clipPath id={`euler-clip-sin-${inFullscreen ? 'fs' : 'norm'}`}>
+                  <rect x={g.sinWaveX0 - 4} y="26" width={g.sinWaveW + 10} height={g.divY - 30} />
+                </clipPath>
+                <clipPath id={`euler-clip-cos-${inFullscreen ? 'fs' : 'norm'}`}>
+                  <rect x="20" y={g.cosWaveY0 - 6} width={g.divX - 24} height={g.cosWaveH + 14} />
+                </clipPath>
               </defs>
 
               <text x="18" y="20" className="text-[11px] font-mono font-bold fill-[#1A1917]">
-                1. UNIT CIRCLE &amp; PHASOR (e^jθ)
+                {isDampingActive
+                  ? `1. COMPLEX SPIRAL (e^(σt)·e^jθ, σ=${dampingRate.toFixed(2)})`
+                  : '1. UNIT CIRCLE & PHASOR (e^jθ)'}
               </text>
               <text x={g.sinWaveX0} y="20" className="text-[11px] font-mono font-bold fill-[#3B6780]">
-                2. IMAGINARY PROJECTION → sin(θ) = {imagPart.toFixed(3)}
+                {isDampingActive
+                  ? `2. IMAGINARY → e^(σt)·sin(θ) = ${imagPart.toFixed(3)}`
+                  : `2. IMAGINARY PROJECTION → sin(θ) = ${imagPart.toFixed(3)}`}
               </text>
 
               <line x1={g.divX} y1="12" x2={g.divX} y2={g.svgH - 12} stroke="#E6E4DD" strokeWidth="1.2" />
@@ -1561,7 +1773,7 @@ export default function Module6_EulerSignals({
                 </g>
               )}
 
-              {Math.abs(amplitude - 1.0) > 0.02 && (
+              {(Math.abs(amplitude - 1.0) > 0.02 || isDampingActive) && (
                 <circle
                   cx={g.cx}
                   cy={g.cy}
@@ -1570,8 +1782,31 @@ export default function Module6_EulerSignals({
                   stroke="#C85A32"
                   strokeWidth="1"
                   strokeDasharray="2 3"
-                  opacity="0.45"
+                  opacity="0.4"
                 />
+              )}
+
+              {isDampingActive && (
+                <g clipPath={`url(#euler-clip-circle-${inFullscreen ? 'fs' : 'norm'})`}>
+                  <path
+                    d={g.spiralFullPath}
+                    fill="none"
+                    stroke="#8A8882"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 3"
+                    opacity="0.7"
+                  />
+                  {g.spiralActivePath && (
+                    <path
+                      d={g.spiralActivePath}
+                      fill="none"
+                      stroke="#C85A32"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      opacity="0.9"
+                    />
+                  )}
+                </g>
               )}
 
               <line x1="28" y1={g.cy} x2={g.divX - 18} y2={g.cy} stroke="#585651" strokeWidth="1.4" />
@@ -1778,13 +2013,35 @@ export default function Module6_EulerSignals({
                   stroke="#3B6780"
                   strokeWidth="1.6"
                 />
-                <path
-                  d={g.sinUnrollPath}
-                  fill="none"
-                  stroke="#3B6780"
-                  strokeWidth="2.8"
-                  strokeLinecap="round"
-                />
+                <g clipPath={`url(#euler-clip-sin-${inFullscreen ? 'fs' : 'norm'})`}>
+                  {isDampingActive && (
+                    <>
+                      <path
+                        d={g.sinEnvUpperPath}
+                        fill="none"
+                        stroke="#3B6780"
+                        strokeWidth="1.2"
+                        strokeDasharray="4 3"
+                        opacity="0.45"
+                      />
+                      <path
+                        d={g.sinEnvLowerPath}
+                        fill="none"
+                        stroke="#3B6780"
+                        strokeWidth="1.2"
+                        strokeDasharray="4 3"
+                        opacity="0.45"
+                      />
+                    </>
+                  )}
+                  <path
+                    d={g.sinUnrollPath}
+                    fill="none"
+                    stroke="#3B6780"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                  />
+                </g>
                 <circle
                   cx={g.sinWaveX0}
                   cy={g.tipY}
@@ -1798,16 +2055,25 @@ export default function Module6_EulerSignals({
                   y={g.tipY - 8}
                   className="text-[9.5px] font-mono font-bold fill-[#3B6780]"
                 >
-                  sin={imagPart.toFixed(2)}
+                  {isDampingActive ? `Im=${imagPart.toFixed(2)}` : `sin=${imagPart.toFixed(2)}`}
                 </text>
 
-                {[
-                  { frac: 0, text: 'θ' },
-                  { frac: 0.25, text: 'θ−90°' },
-                  { frac: 0.5, text: 'θ−180°' },
-                  { frac: 0.75, text: 'θ−270°' },
-                  { frac: 1, text: 'θ−360°' },
-                ].map((tk) => (
+                {(isDampingActive
+                  ? [
+                      { frac: 0, text: 'θ' },
+                      { frac: 0.25, text: 'θ+90°' },
+                      { frac: 0.5, text: 'θ+180°' },
+                      { frac: 0.75, text: 'θ+270°' },
+                      { frac: 1, text: 'θ+360°' },
+                    ]
+                  : [
+                      { frac: 0, text: 'θ' },
+                      { frac: 0.25, text: 'θ−90°' },
+                      { frac: 0.5, text: 'θ−180°' },
+                      { frac: 0.75, text: 'θ−270°' },
+                      { frac: 1, text: 'θ−360°' },
+                    ]
+                ).map((tk) => (
                   <g key={tk.text}>
                     <line
                       x1={g.sinWaveX0 + tk.frac * g.sinWaveW}
@@ -1832,7 +2098,9 @@ export default function Module6_EulerSignals({
               {/* Bottom-Left: Cos(θ) Unrolling Downward */}
               <g>
                 <text x="18" y={g.divY + 20} className="text-[11px] font-mono font-bold fill-[#C85A32]">
-                  3. REAL PROJECTION ↓ cos(θ) = {realPart.toFixed(3)}
+                  {isDampingActive
+                    ? `3. REAL ↓ e^(σt)·cos(θ) = ${realPart.toFixed(3)}`
+                    : `3. REAL PROJECTION ↓ cos(θ) = ${realPart.toFixed(3)}`}
                 </text>
                 <line
                   x1={g.cx}
@@ -1850,13 +2118,35 @@ export default function Module6_EulerSignals({
                   stroke="#C85A32"
                   strokeWidth="1.6"
                 />
-                <path
-                  d={g.cosUnrollPath}
-                  fill="none"
-                  stroke="#C85A32"
-                  strokeWidth="2.8"
-                  strokeLinecap="round"
-                />
+                <g clipPath={`url(#euler-clip-cos-${inFullscreen ? 'fs' : 'norm'})`}>
+                  {isDampingActive && (
+                    <>
+                      <path
+                        d={g.cosEnvRightPath}
+                        fill="none"
+                        stroke="#C85A32"
+                        strokeWidth="1.2"
+                        strokeDasharray="4 3"
+                        opacity="0.45"
+                      />
+                      <path
+                        d={g.cosEnvLeftPath}
+                        fill="none"
+                        stroke="#C85A32"
+                        strokeWidth="1.2"
+                        strokeDasharray="4 3"
+                        opacity="0.45"
+                      />
+                    </>
+                  )}
+                  <path
+                    d={g.cosUnrollPath}
+                    fill="none"
+                    stroke="#C85A32"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                  />
+                </g>
                 <circle
                   cx={g.tipX}
                   cy={g.cosWaveY0}
@@ -1870,7 +2160,7 @@ export default function Module6_EulerSignals({
                   y={g.cosWaveY0 - 8}
                   className="text-[9.5px] font-mono font-bold fill-[#C85A32]"
                 >
-                  cos={realPart.toFixed(2)}
+                  {isDampingActive ? `Re=${realPart.toFixed(2)}` : `cos=${realPart.toFixed(2)}`}
                 </text>
               </g>
 
@@ -1887,20 +2177,28 @@ export default function Module6_EulerSignals({
                   strokeWidth="1.2"
                 />
                 <text x={g.sinWaveX0 + 18} y={g.divY + 46} className="text-[11px] font-mono font-bold fill-[#1A1917]">
-                  HOW CIRCULAR MOTION GENERATES COSINE &amp; SINE
+                  {isDampingActive
+                    ? 'DAMPED / GROWING COMPLEX EXPONENTIAL SPIRAL'
+                    : 'HOW CIRCULAR MOTION GENERATES COSINE & SINE'}
                 </text>
                 <text x={g.sinWaveX0 + 18} y={g.divY + 70} className="text-[10.5px] font-mono font-semibold fill-[#C85A32]">
-                  ↓ Vertical Drop from Tip: Re(z) = {amplitude.toFixed(2)}·cos({Math.round(thetaDeg)}°) = {realPart.toFixed(3)}
+                  ↓ Re(z) = {instAmplitude.toFixed(2)}·cos({Math.round(thetaDeg)}°) = {realPart.toFixed(3)}
                 </text>
                 <text x={g.sinWaveX0 + 18} y={g.divY + 94} className="text-[10.5px] font-mono font-semibold fill-[#3B6780]">
-                  → Horizontal Beam from Tip: Im(z) = {amplitude.toFixed(2)}·sin({Math.round(thetaDeg)}°) = {imagPart.toFixed(3)}
+                  → Im(z) = {instAmplitude.toFixed(2)}·sin({Math.round(thetaDeg)}°) = {imagPart.toFixed(3)}
                 </text>
                 <line x1={g.sinWaveX0 + 18} y1={g.divY + 110} x2={g.sinWaveX0 + g.sinWaveW - 18} y2={g.divY + 110} stroke="#E6E4DD" strokeWidth="1" />
                 <text x={g.sinWaveX0 + 18} y={g.divY + 132} className="text-[11px] font-mono font-bold fill-[#1A1917]">
-                  Euler Form: {amplitude.toFixed(2)}·e^(j·{Math.round(thetaDeg)}°) = {realPart.toFixed(2)} {imagPart >= 0 ? '+' : '−'} j{Math.abs(imagPart).toFixed(2)}
+                  {isDampingActive
+                    ? `z(t) = ${amplitude.toFixed(2)}·e^(${dampingRate.toFixed(2)}t)·e^(j${Math.round(thetaDeg)}°) = ${realPart.toFixed(2)} ${imagPart >= 0 ? '+' : '−'} j${Math.abs(imagPart).toFixed(2)}`
+                    : `Euler Form: ${amplitude.toFixed(2)}·e^(j·${Math.round(thetaDeg)}°) = ${realPart.toFixed(2)} ${imagPart >= 0 ? '+' : '−'} j${Math.abs(imagPart).toFixed(2)}`}
                 </text>
                 <text x={g.sinWaveX0 + 18} y={g.divY + 154} className="text-[10px] font-sans fill-[#585651]">
-                  Press Play or drag the black phasor tip on the circle to watch both waves stream out in real time.
+                  {isDampingActive
+                    ? dampingRate < 0
+                      ? 'σ < 0 damps the envelope e^(σt) exponentially inward to zero.'
+                      : 'σ > 0 amplifies the envelope e^(σt) exponentially outward.'
+                    : 'Press Play or drag the black phasor tip on the circle to watch both waves stream out in real time.'}
                 </text>
               </g>
             </svg>
@@ -1995,6 +2293,12 @@ export default function Module6_EulerSignals({
               >
                 <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#1E7B56" />
               </marker>
+              <clipPath id={`cnt-clip-right-${inFullscreen ? 'fs' : 'norm'}`}>
+                <rect x={c.rightWaveX0 - 4} y="26" width={c.rightWaveW + 10} height={c.divY - 30} />
+              </clipPath>
+              <clipPath id={`cnt-clip-down-${inFullscreen ? 'fs' : 'norm'}`}>
+                <rect x="20" y={c.downWaveY0 - 6} width={c.divX - 24} height={c.downWaveH + 14} />
+              </clipPath>
             </defs>
 
             {/* Quadrant Titles */}
@@ -2240,7 +2544,7 @@ export default function Module6_EulerSignals({
               />
 
               {showPosNeg && showImWaves && (
-                <>
+                <g clipPath={`url(#cnt-clip-right-${inFullscreen ? 'fs' : 'norm'})`}>
                   <path
                     d={c.posImUnrollPath}
                     fill="none"
@@ -2257,7 +2561,7 @@ export default function Module6_EulerSignals({
                   />
                   <circle cx={c.rightWaveX0} cy={c.vpY} r="4.5" fill="#C85A32" stroke="#FFF" strokeWidth="1.5" />
                   <circle cx={c.rightWaveX0} cy={c.vmY} r="4.5" fill="#3B6780" stroke="#FFF" strokeWidth="1.5" />
-                </>
+                </g>
               )}
 
               {showSum && (
@@ -2282,8 +2586,8 @@ export default function Module6_EulerSignals({
             <g>
               <text x="18" y={c.divY + 20} className="text-[11px] font-mono font-bold fill-[#1E7B56]">
                 {synthesisTarget === 'cosine'
-                  ? `3. REAL SUM ↓ ${amplitude.toFixed(1)}·cos(ωt) = ${c.sumRe.toFixed(3)}`
-                  : `3. REAL SUM ↓ ${amplitude.toFixed(1)}·sin(ωt) = ${c.sumRe.toFixed(3)}`}
+                  ? `3. REAL SUM ↓ ${isDampingActive ? 'e^(σt)' : ''}${amplitude.toFixed(1)}·cos(ωt) = ${c.sumRe.toFixed(3)}`
+                  : `3. REAL SUM ↓ ${isDampingActive ? 'e^(σt)' : ''}${amplitude.toFixed(1)}·sin(ωt) = ${c.sumRe.toFixed(3)}`}
               </text>
 
               <line
@@ -2303,18 +2607,39 @@ export default function Module6_EulerSignals({
                 strokeWidth="1.6"
               />
 
-              {showPosNeg && (
-                <path
-                  d={c.halfRealUnrollPath}
-                  fill="none"
-                  stroke="#8A8882"
-                  strokeWidth="1.4"
-                  strokeDasharray="3 3"
-                />
-              )}
+              <g clipPath={`url(#cnt-clip-down-${inFullscreen ? 'fs' : 'norm'})`}>
+                {isDampingActive && (
+                  <>
+                    <path
+                      d={c.sumEnvRightPath}
+                      fill="none"
+                      stroke="#1E7B56"
+                      strokeWidth="1.2"
+                      strokeDasharray="4 3"
+                      opacity="0.45"
+                    />
+                    <path
+                      d={c.sumEnvLeftPath}
+                      fill="none"
+                      stroke="#1E7B56"
+                      strokeWidth="1.2"
+                      strokeDasharray="4 3"
+                      opacity="0.45"
+                    />
+                  </>
+                )}
 
-              {showSum && (
-                <>
+                {showPosNeg && (
+                  <path
+                    d={c.halfRealUnrollPath}
+                    fill="none"
+                    stroke="#8A8882"
+                    strokeWidth="1.4"
+                    strokeDasharray="3 3"
+                  />
+                )}
+
+                {showSum && (
                   <path
                     d={c.sumRealUnrollPath}
                     fill="none"
@@ -2322,6 +2647,11 @@ export default function Module6_EulerSignals({
                     strokeWidth="2.8"
                     strokeLinecap="round"
                   />
+                )}
+              </g>
+
+              {showSum && (
+                <>
                   <circle
                     cx={c.sumX}
                     cy={c.downWaveY0}
@@ -2393,7 +2723,7 @@ export default function Module6_EulerSignals({
                 textAnchor="middle"
                 className="text-[9.5px] font-mono font-bold fill-[#3B6780]"
               >
-                |A/2|={c.halfA.toFixed(2)}
+                |A/2|={c.baseHalfA.toFixed(2)}
               </text>
               <text
                 x={c.specMidX - c.stemOffset}
@@ -2425,7 +2755,7 @@ export default function Module6_EulerSignals({
                 textAnchor="middle"
                 className="text-[9.5px] font-mono font-bold fill-[#C85A32]"
               >
-                |A/2|={c.halfA.toFixed(2)}
+                |A/2|={c.baseHalfA.toFixed(2)}
               </text>
               <text
                 x={c.specMidX + c.stemOffset}
@@ -2468,7 +2798,7 @@ export default function Module6_EulerSignals({
   const renderParameterSliders = (compact = false) => (
     <div
       className={`grid grid-cols-1 ${
-        compact ? 'sm:grid-cols-2 md:grid-cols-4 gap-2.5' : 'sm:grid-cols-2 lg:grid-cols-4 gap-4'
+        compact ? 'sm:grid-cols-2 md:grid-cols-5 gap-2.5' : 'sm:grid-cols-2 lg:grid-cols-5 gap-4'
       }`}
     >
       <div>
@@ -2546,9 +2876,62 @@ export default function Module6_EulerSignals({
       <div>
         <div className="flex items-center justify-between text-xs mb-1 gap-1">
           <label
+            htmlFor={compact ? 'fs-damping-slider' : 'damping-slider'}
+            className="font-semibold text-[#1A1917] inline-flex items-center gap-1 whitespace-nowrap"
+            title="Amplitude damping/growth factor σ in e^((σ+jω)t) = e^(σt)·e^(jωt): negative damps to zero, zero is constant, positive grows outward"
+          >
+            <span>{compact ? 'Damping (σ)' : 'Damping σ (e^σt)'}</span>
+            {!compact && <HelpCircle className="w-3 h-3 text-[#8A8882]" />}
+          </label>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              className={`font-mono font-bold tabular-nums ${
+                dampingRate > 0.01
+                  ? 'text-[#C85A32]'
+                  : dampingRate < -0.01
+                  ? 'text-[#3B6780]'
+                  : 'text-[#1A1917]'
+              }`}
+            >
+              {dampingRate > 0 ? `+${dampingRate.toFixed(2)}` : dampingRate.toFixed(2)}
+            </span>
+            {isDampingActive && (
+              <button
+                type="button"
+                onClick={() => setDampingRate(0.0)}
+                className="text-[10px] font-mono text-[#C85A32] hover:underline cursor-pointer"
+                title="Set σ = 0 (undamped constant amplitude)"
+              >
+                0
+              </button>
+            )}
+          </div>
+        </div>
+        <input
+          id={compact ? 'fs-damping-slider' : 'damping-slider'}
+          type="range"
+          min="-1.0"
+          max="0.6"
+          step="0.05"
+          value={dampingRate}
+          onChange={(e) => setDampingRate(Number(e.target.value))}
+          className="w-full accent-[#C85A32] cursor-pointer"
+        />
+        {!compact && (
+          <div className="flex justify-between text-[10px] font-mono text-[#8A8882] mt-0.5">
+            <span>−1.0 (Damp→0)</span>
+            <span>0.0</span>
+            <span>+0.6 (Grow)</span>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between text-xs mb-1 gap-1">
+          <label
             htmlFor={compact ? 'fs-axial-slider' : 'axial-slider'}
             className="font-semibold text-[#1A1917] inline-flex items-center gap-1 whitespace-nowrap"
-            title="Axial progression rate a in z(t) = a·t: positive extends along +Z, zero forms a flat XY circle, negative extends along −Z (constant radius A)"
+            title="Axial progression rate a in z(t) = a·t: positive extends along +Z, zero forms a flat XY trajectory, negative extends along −Z"
           >
             <span>{compact ? 'Axial Rate (a)' : 'Axial Rate a (z = at)'}</span>
             {!compact && <HelpCircle className="w-3 h-3 text-[#8A8882]" />}
@@ -2570,7 +2953,7 @@ export default function Module6_EulerSignals({
                 type="button"
                 onClick={() => setAxialRate(0.0)}
                 className="text-[10px] font-mono text-[#C85A32] hover:underline cursor-pointer"
-                title="Set a = 0 (flat circular rotation in XY plane)"
+                title="Set a = 0 (flat rotation in XY plane)"
               >
                 0
               </button>
@@ -2590,7 +2973,7 @@ export default function Module6_EulerSignals({
         {!compact && (
           <div className="flex justify-between text-[10px] font-mono text-[#8A8882] mt-0.5">
             <span>−1.0 (−Z)</span>
-            <span>0.0 (XY Circle)</span>
+            <span>0.0 (XY Plane)</span>
             <span>+1.0 (+Z)</span>
           </div>
         )}
@@ -2601,9 +2984,9 @@ export default function Module6_EulerSignals({
           <label
             htmlFor={compact ? 'fs-amp-slider' : 'amp-slider'}
             className="font-semibold text-[#1A1917] inline-flex items-center gap-1 whitespace-nowrap"
-            title="Phasor length r = |z| (1.0 corresponds to the standard unit circle)"
+            title="Initial phasor length A = |z(0)| (1.0 corresponds to the standard unit circle)"
           >
-            <span>{compact ? 'Amp (|z|)' : 'Amplitude (|z| = r)'}</span>
+            <span>{compact ? 'Amp (A)' : 'Amplitude (A)'}</span>
             {!compact && <HelpCircle className="w-3 h-3 text-[#8A8882]" />}
           </label>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -2615,7 +2998,7 @@ export default function Module6_EulerSignals({
                 type="button"
                 onClick={() => setAmplitude(1.0)}
                 className="text-[10px] font-mono text-[#C85A32] hover:underline cursor-pointer"
-                title="Snap back to Unit Circle (r = 1.0)"
+                title="Snap back to Unit Circle (A = 1.0)"
               >
                 {compact ? '1.0' : 'Unit (1.0)'}
               </button>
@@ -3104,44 +3487,75 @@ export default function Module6_EulerSignals({
           {renderParameterSliders(false)}
           {renderModeSpecificToggles()}
 
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#E6E4DD]">
-            <span className="text-[11px] font-mono font-semibold text-[#75736E] uppercase mr-1 inline-flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-[#C85A32]" />
-              <span>Key Angles:</span>
-            </span>
-            {anglePresets.map((p) => {
-              const isSelected = Math.round(thetaDeg) % 360 === p.deg;
-              return (
-                <button
-                  key={p.deg}
-                  type="button"
-                  onClick={() => {
-                    setThetaDeg(p.deg);
-                    setAnnouncement(`Angle set to ${p.label} (${p.sub})`);
-                  }}
-                  className={`px-2.5 py-1 rounded text-xs font-mono border transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#1A1917] text-white border-[#1A1917] font-semibold'
-                      : 'bg-white text-[#585651] border-[#E6E4DD] hover:text-[#1A1917]'
-                  }`}
-                  title={p.sub}
-                >
-                  {p.label} <span className="opacity-75 text-[10px]">({p.sub})</span>
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6E4DD]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-mono font-semibold text-[#75736E] uppercase mr-1 inline-flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-[#C85A32]" />
+                <span>Key Angles:</span>
+              </span>
+              {anglePresets.map((p) => {
+                const isSelected = Math.round(thetaDeg) % 360 === p.deg;
+                return (
+                  <button
+                    key={p.deg}
+                    type="button"
+                    onClick={() => {
+                      setThetaDeg(p.deg);
+                      setAnnouncement(`Angle set to ${p.label} (${p.sub})`);
+                    }}
+                    className={`px-2.5 py-1 rounded text-xs font-mono border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#1A1917] text-white border-[#1A1917] font-semibold'
+                        : 'bg-white text-[#585651] border-[#E6E4DD] hover:text-[#1A1917]'
+                    }`}
+                    title={p.sub}
+                  >
+                    {p.label} <span className="opacity-75 text-[10px]">({p.sub})</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-mono font-semibold text-[#75736E] uppercase mr-1">
+                Envelope (e^σt):
+              </span>
+              {[
+                { label: 'Damped (−0.5)', val: -0.5 },
+                { label: 'Constant (0)', val: 0.0 },
+                { label: 'Growing (+0.25)', val: 0.25 },
+              ].map((dp) => {
+                const active = Math.abs(dampingRate - dp.val) < 0.01;
+                return (
+                  <button
+                    key={dp.label}
+                    type="button"
+                    onClick={() => setDampingRate(dp.val)}
+                    className={`px-2 py-1 rounded text-xs font-mono border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#C85A32] text-white border-[#C85A32] font-semibold'
+                        : 'bg-white text-[#585651] border-[#E6E4DD] hover:text-[#1A1917]'
+                    }`}
+                  >
+                    {dp.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
         {/* Live Telemetry Readout Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-3 rounded-md bg-[#FAF9F6] border border-[#E6E4DD]">
-            <div className="text-[11px] font-mono text-[#75736E]">Polar Representation</div>
+            <div className="text-[11px] font-mono text-[#75736E]">Polar / Spiral Form</div>
             <div className="text-sm font-bold font-mono text-[#1A1917] mt-0.5 tabular-nums">
-              {amplitude.toFixed(2)}·e^(j·{Math.round(thetaDeg)}°)
+              {isDampingActive
+                ? `${amplitude.toFixed(2)}·e^(${dampingRate.toFixed(2)}t + j${Math.round(thetaDeg)}°)`
+                : `${amplitude.toFixed(2)}·e^(j·${Math.round(thetaDeg)}°)`}
             </div>
             <div className="text-[11px] font-mono text-[#75736E] mt-0.5">
-              t = {equivalentTimeSec.toFixed(2)} s
+              |z(t)| = {instAmplitude.toFixed(2)} · t = {equivalentTimeSec.toFixed(2)} s
             </div>
           </div>
 
@@ -3161,7 +3575,7 @@ export default function Module6_EulerSignals({
               {realPart.toFixed(3)}
             </div>
             <div className="text-[11px] font-mono text-[#75736E] mt-0.5">
-              r·cos(θ)
+              {isDampingActive ? 'A·e^(σt)·cos(ωt)' : 'r·cos(θ)'}
             </div>
           </div>
 
@@ -3171,7 +3585,7 @@ export default function Module6_EulerSignals({
               {imagPart.toFixed(3)}
             </div>
             <div className="text-[11px] font-mono text-[#75736E] mt-0.5">
-              r·sin(θ)
+              {isDampingActive ? 'A·e^(σt)·sin(ωt)' : 'r·sin(θ)'}
             </div>
           </div>
         </div>
@@ -3189,13 +3603,13 @@ export default function Module6_EulerSignals({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="p-3.5 bg-white rounded border border-[#E6E4DD]">
-              <h3 className="text-xs font-bold text-[#1A1917] mb-1.5">Euler&apos;s Formula &amp; Identity</h3>
+              <h3 className="text-xs font-bold text-[#1A1917] mb-1.5">Euler&apos;s Formula &amp; Damped Spiral</h3>
               <div className="overflow-x-auto">
                 <MathView math="e^{j\theta} = \cos(\theta) + j\sin(\theta)" displayMode={true} />
-                <MathView math="\theta = \pi \implies e^{j\pi} + 1 = 0" displayMode={true} />
+                <MathView math="e^{(\sigma + j\omega)t} = e^{\sigma t}\bigl(\cos\omega t + j\sin\omega t\bigr)" displayMode={true} />
               </div>
               <p className="text-xs text-[#585651] mt-1.5 leading-relaxed">
-                Rotating counter-clockwise by angle <span className="font-mono">θ</span> traces the unit circle; its horizontal shadow is cosine and vertical shadow is sine.
+                With <span className="font-mono">σ = 0</span> the phasor traces a constant circle; <span className="font-mono">σ &lt; 0</span> damps the spiral exponentially to zero, while <span className="font-mono">σ &gt; 0</span> expands it outward.
               </p>
             </div>
 
@@ -3383,7 +3797,7 @@ export default function Module6_EulerSignals({
             {/* Floating Sticky Overlay Controls Bar (Draggable Anywhere): Major Controls Always Visible, Secondary on Maximize */}
             <DraggableFullscreenControls
               variant="overlay"
-              className="w-[min(96%,1060px)] bg-white/90 backdrop-blur-md border border-[#E6E4DD] rounded-lg shadow-lg px-3.5 py-2"
+              className="w-[min(96%,1160px)] bg-white/90 backdrop-blur-md border border-[#E6E4DD] rounded-lg shadow-lg px-3.5 py-2"
             >
               {/* Compact Bar Header with Live Readout + Maximize/Minimize Toggle */}
               <div className="flex items-center justify-between gap-3 pb-1 mb-1 border-b border-[#E6E4DD]">
@@ -3393,6 +3807,20 @@ export default function Module6_EulerSignals({
                     <span>Major Controls</span>
                   </span>
                   <span aria-hidden="true">·</span>
+                  <span>
+                    σ ={' '}
+                    <strong
+                      className={
+                        dampingRate > 0.01
+                          ? 'text-[#C85A32]'
+                          : dampingRate < -0.01
+                          ? 'text-[#3B6780]'
+                          : 'text-[#1A1917]'
+                      }
+                    >
+                      {dampingRate > 0 ? `+${dampingRate.toFixed(2)}` : dampingRate.toFixed(2)}
+                    </strong>
+                  </span>
                   <span>
                     a ={' '}
                     <strong
@@ -3407,7 +3835,7 @@ export default function Module6_EulerSignals({
                       {axialRate > 0 ? `+${axialRate.toFixed(2)}` : axialRate.toFixed(2)}
                     </strong>{' '}
                     <span className="opacity-75">
-                      ({Math.abs(axialRate) < 0.01 ? 'XY Circle' : axialRate > 0 ? '+Z' : '−Z'})
+                      ({Math.abs(axialRate) < 0.01 ? 'XY' : axialRate > 0 ? '+Z' : '−Z'})
                     </span>
                   </span>
                   <span>
@@ -3420,7 +3848,7 @@ export default function Module6_EulerSignals({
                     Im = <strong className="text-[#3B6780]">{imagPart.toFixed(2)}</strong>
                   </span>
                   <span>
-                    |z| = <strong className="text-[#1A1917]">{amplitude.toFixed(2)}</strong>
+                    |z| = <strong className="text-[#1A1917]">{instAmplitude.toFixed(2)}</strong>
                   </span>
                 </div>
 
@@ -3450,27 +3878,56 @@ export default function Module6_EulerSignals({
               {!isFsControlsCollapsed && (
                 <div className="mt-2 space-y-2">
                   {renderModeSpecificToggles()}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[#E6E4DD]">
-                    <span className="text-[10px] font-mono font-semibold text-[#75736E] uppercase mr-1">
-                      Angles:
-                    </span>
-                    {anglePresets.map((p) => {
-                      const isSelected = Math.round(thetaDeg) % 360 === p.deg;
-                      return (
-                        <button
-                          key={p.deg}
-                          type="button"
-                          onClick={() => setThetaDeg(p.deg)}
-                          className={`px-2 py-0.5 rounded text-[11px] font-mono border transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#1A1917] text-white border-[#1A1917] font-semibold'
-                              : 'bg-white text-[#585651] border-[#E6E4DD] hover:text-[#1A1917]'
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      );
-                    })}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#E6E4DD]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-mono font-semibold text-[#75736E] uppercase mr-1">
+                        Angles:
+                      </span>
+                      {anglePresets.map((p) => {
+                        const isSelected = Math.round(thetaDeg) % 360 === p.deg;
+                        return (
+                          <button
+                            key={p.deg}
+                            type="button"
+                            onClick={() => setThetaDeg(p.deg)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-mono border transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#1A1917] text-white border-[#1A1917] font-semibold'
+                                : 'bg-white text-[#585651] border-[#E6E4DD] hover:text-[#1A1917]'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[10px] font-mono font-semibold text-[#75736E] uppercase mr-1">
+                        Envelope:
+                      </span>
+                      {[
+                        { label: 'Damped (−0.5)', val: -0.5 },
+                        { label: 'Constant (0)', val: 0.0 },
+                        { label: 'Growing (+0.25)', val: 0.25 },
+                      ].map((dp) => {
+                        const active = Math.abs(dampingRate - dp.val) < 0.01;
+                        return (
+                          <button
+                            key={dp.label}
+                            type="button"
+                            onClick={() => setDampingRate(dp.val)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-mono border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#C85A32] text-white border-[#C85A32] font-semibold'
+                                : 'bg-white text-[#585651] border-[#E6E4DD] hover:text-[#1A1917]'
+                            }`}
+                          >
+                            {dp.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               )}
