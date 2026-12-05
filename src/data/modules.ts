@@ -573,26 +573,26 @@ export const DIGITAL_MODULES: DigitalSubTopic[] = [
     moduleNumber: '3.6',
     index: '06',
     filename: 'Module3_6_BinaryPassband.tsx',
-    name: 'Binary Passband Lab',
+    name: 'Binary Passband Lab (BASK/OOK, BFSK, BPSK)',
     shortName: 'BASK / BFSK / BPSK',
     chapterRef: 'Chapter 5 · pp. 50–58',
     path: '/digital/binary-passband',
     legacyPaths: ['/binary-passband', '/bask', '/bfsk', '/bpsk', '/digital/3.6', '/3.6', '/module-3.6'],
-    description: 'Side-by-side comparison of Binary Amplitude (BASK/OOK), Frequency (BFSK), and Phase (BPSK) Shift Keying across time-domain waveforms, passband spectra, coherent/noncoherent detection, and BER curves.',
-    tag: 'BASK · BFSK · BPSK Comparison',
+    description: 'Interactive binary passband communication lab comparing BASK/OOK, BFSK, and BPSK across synchronized time-domain waveforms, passband spectra, coherent/threshold AWGN constellation detection, and waterfall BER curves.',
+    tag: 'BASK · BFSK · BPSK Lab',
     topics: [
       'Waveform & Spectrum Comparison: Envelope On-Off vs. Dual-Tone Δf vs. 180° Phase Reversal',
-      'BFSK Orthogonality Condition (Δf = k / 2Tb) & Occupied Passband Bandwidth',
-      'Theoretical AWGN Bit-Error-Rate (BER) Performance vs. Eb/N0 (dB)'
+      'Coherent / Threshold Detection, Matched-Filter Decision Statistics & AWGN Constellations',
+      'Waterfall BER Performance P_b = Q(√(2E_b/N_0)) & 3 dB BPSK Antipodal Energy Advantage'
     ],
-    formula: 'P_{b,\\text{BPSK}} = Q\\!\\left(\\sqrt{\\frac{2E_b}{N_0}}\\right), \\quad P_{b,\\text{BFSK}} = Q\\!\\left(\\sqrt{\\frac{E_b}{N_0}}\\right), \\quad P_{b,\\text{OOK}} = Q\\!\\left(\\sqrt{\\frac{E_b}{2N_0}}\\right)',
-    formulaLabel: 'Coherent Binary Passband Bit-Error-Rate Hierarchy',
-    keywords: ['bask', 'ook', 'bfsk', 'bpsk', 'passband', 'ber', 'eb/n0', 'tone spacing', 'detection'],
+    formula: 'P_{b,\\text{BPSK}} = Q\\!\\left(\\sqrt{\\frac{2E_b}{N_0}}\\right), \\quad P_{b,\\text{BFSK}} = P_{b,\\text{OOK}} = Q\\!\\left(\\sqrt{\\frac{E_b}{N_0}}\\right)',
+    formulaLabel: 'Coherent Binary Passband Bit-Error-Rate Hierarchy (Equal Average E_b)',
+    keywords: ['bask', 'ook', 'bfsk', 'bpsk', 'passband', 'ber', 'eb/n0', 'tone spacing', 'detection', 'constellation'],
     parameterHighlights: [
-      'Input Bit Sequence',
-      'BFSK Tone Spacing (Δf)',
-      'Channel SNR / Eb/N0 (dB)',
-      'Detection Architecture (Coherent / Noncoherent)'
+      'Shared 8–16 Bit Binary Sequence',
+      'Carrier Amplitude A, Cycles/Bit & BFSK Δf',
+      'AWGN E_b/N_0 & Threshold Detection',
+      'Waterfall BER & 10,000-Bit Monte Carlo'
     ]
   }
 ];
