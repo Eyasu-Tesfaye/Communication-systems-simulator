@@ -40,6 +40,7 @@ interface DigitalLabShellProps {
   onToggleGrid?: () => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: (next: boolean) => void;
+  hideFullscreenHeader?: boolean;
   isLiveSimulationReady?: boolean;
   analyticalFormulaLabel?: string;
   analyticalFormula?: string;
@@ -69,6 +70,7 @@ export const DigitalLabShell: React.FC<DigitalLabShellProps> = ({
   onToggleGrid = () => {},
   isFullscreen = false,
   onToggleFullscreen = () => {},
+  hideFullscreenHeader = false,
   isLiveSimulationReady = false,
   analyticalFormulaLabel,
   analyticalFormula,
@@ -323,55 +325,61 @@ export const DigitalLabShell: React.FC<DigitalLabShellProps> = ({
 
       {/* Optional Fullscreen Visualization Modal */}
       {isFullscreen && (
-        <div className="fixed inset-0 z-50 bg-[#FAF9F6] flex flex-col p-4 sm:p-5 overflow-hidden">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E6E4DD] shrink-0 whitespace-nowrap overflow-x-auto">
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs font-mono font-bold text-[#C85A32]">
-                MODULE {subTopic.moduleNumber}
-              </span>
-              <span className="text-sm font-bold text-[#1A1917]">{subTopic.name}</span>
-              {toolbarMeta && (
-                <span className="hidden md:inline text-xs font-mono text-[#75736E]">
-                  · {toolbarMeta}
+        <div className="fixed inset-0 z-50 bg-[#FAF9F6] flex flex-col p-3 sm:p-4 overflow-hidden">
+          {!hideFullscreenHeader && (
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E6E4DD] shrink-0 whitespace-nowrap overflow-x-auto">
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-xs font-mono font-bold text-[#C85A32]">
+                  MODULE {subTopic.moduleNumber}
                 </span>
-              )}
-            </div>
+                <span className="text-sm font-bold text-[#1A1917]">{subTopic.name}</span>
+                {toolbarMeta && (
+                  <span className="hidden md:inline text-xs font-mono text-[#75736E]">
+                    · {toolbarMeta}
+                  </span>
+                )}
+              </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {isLiveSimulationReady && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isLiveSimulationReady && (
+                  <button
+                    type="button"
+                    onClick={playbackState === 'playing' ? onPause : onPlay}
+                    className="px-2.5 py-1 bg-white border border-[#E6E4DD] rounded text-xs font-semibold text-[#1A1917] hover:bg-[#FAF9F6] flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  >
+                    {playbackState === 'playing' ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    <span>{playbackState === 'playing' ? 'Pause' : 'Play'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={playbackState === 'playing' ? onPause : onPlay}
-                  className="px-2.5 py-1 bg-white border border-[#E6E4DD] rounded text-xs font-semibold text-[#1A1917] hover:bg-[#FAF9F6] flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                  onClick={onToggleGrid}
+                  className={`px-2 py-1 rounded text-xs font-medium border flex items-center gap-1 cursor-pointer shadow-2xs transition-colors ${
+                    isGridVisible
+                      ? 'bg-[#FBF4F0] border-[#C85A32]/40 text-[#C85A32] font-semibold'
+                      : 'bg-white border-[#E6E4DD] text-[#65635E] hover:text-[#1A1917]'
+                  }`}
                 >
-                  {playbackState === 'playing' ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  <span>{playbackState === 'playing' ? 'Pause' : 'Play'}</span>
+                  <Grid className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Grid</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={onToggleGrid}
-                className={`px-2 py-1 rounded text-xs font-medium border flex items-center gap-1 cursor-pointer shadow-2xs transition-colors ${
-                  isGridVisible
-                    ? 'bg-[#FBF4F0] border-[#C85A32]/40 text-[#C85A32] font-semibold'
-                    : 'bg-white border-[#E6E4DD] text-[#65635E] hover:text-[#1A1917]'
-                }`}
-              >
-                <Grid className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Grid</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleFullscreen(false)}
-                className="px-2.5 py-1 bg-[#1A1917] text-white rounded text-xs font-semibold hover:bg-[#2C2A26] flex items-center gap-1.5 cursor-pointer shadow-xs"
-              >
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Exit Fullscreen</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleFullscreen(false)}
+                  className="px-2.5 py-1 bg-[#1A1917] text-white rounded text-xs font-semibold hover:bg-[#2C2A26] flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Exit Fullscreen</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="flex-1 min-h-0 my-3 overflow-y-auto">
+          <div
+            className={`flex-1 min-h-0 flex flex-col ${
+              hideFullscreenHeader ? 'overflow-hidden' : 'my-3 overflow-y-auto'
+            }`}
+          >
             {fullscreenWorkbenchContent || workbenchContent}
           </div>
         </div>

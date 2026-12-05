@@ -1,5 +1,16 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { CheckCircle2, AlertTriangle } from 'lucide-react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  Play,
+  Pause,
+  Grid,
+  Minimize2,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
+  RotateCcw,
+} from 'lucide-react';
 import { DIGITAL_MODULES } from '../../data/modules';
 import { DigitalLabShell } from './DigitalLabShell';
 import {
@@ -167,6 +178,7 @@ export const Module3_2_PulseModulation: React.FC<DigitalLabProps> = ({
   const [speed, setSpeed] = useState<string>('1×');
   const [isGridVisible, setIsGridVisible] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFsExtraOpen, setIsFsExtraOpen] = useState<boolean>(false);
   const [simSyncTick, setSimSyncTick] = useState<number>(0);
 
   const animTimeRef = useRef<number>(0);
@@ -1260,9 +1272,9 @@ export const Module3_2_PulseModulation: React.FC<DigitalLabProps> = ({
         </div>
       </div>
 
-      <div className={isFull ? 'flex-1 min-h-[300px] flex flex-col' : ''}>
+      <div className={isFull ? 'flex-1 min-h-0 flex flex-col' : ''}>
         <PulseOscilloscopeCanvas
-          heightClass={isFull ? 'flex-1 h-full min-h-[320px]' : 'h-[385px] sm:h-[420px]'}
+          heightClass={isFull ? 'flex-1 h-full min-h-0' : 'h-[385px] sm:h-[420px]'}
           ariaLabel={`Analog pulse modulation oscilloscope displaying ${activeMeta.label}`}
           isGridVisible={isGridVisible}
           deps={[params, activeSignal, simSyncTick, isFullscreen]}
@@ -1271,7 +1283,8 @@ export const Module3_2_PulseModulation: React.FC<DigitalLabProps> = ({
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#75736E] shrink-0">
+      {!isFull && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#75736E] shrink-0">
         <div className="flex flex-wrap items-center gap-3">
           {activeSignal === 'message' && (
             <>
@@ -1310,6 +1323,7 @@ export const Module3_2_PulseModulation: React.FC<DigitalLabProps> = ({
           fs={params.pulseRateHz} Hz · μ={params.modulationSensitivity.toFixed(2)}
         </span>
       </div>
+      )}
     </div>
   );
 
@@ -1321,13 +1335,13 @@ export const Module3_2_PulseModulation: React.FC<DigitalLabProps> = ({
   );
 
   const fullscreenWorkbenchContent = (
-    <div className="flex flex-col h-full gap-2.5 min-h-0">
-      {kpiStrip}
+    <div className="flex flex-col flex-1 h-full gap-2 min-h-0">
       {oscilloscopeCard(true)}
       <DraggableFullscreenControls
         variant="docked"
-        className="bg-white/95 backdrop-blur-sm border border-[#E6E4DD] rounded-lg px-3.5 py-2.5 shadow-md"
+        className="bg-white/95 backdrop-blur-sm border border-[#E6E4DD] rounded-lg px-3 py-2 shadow-md shrink-0"
       >
+        {/* Main Controls Row (Always Visible) */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] font-mono">
           <label className="flex items-center gap-2">
             <span className="text-[#585651]">f_m</span>
@@ -1401,38 +1415,297 @@ export const Module3_2_PulseModulation: React.FC<DigitalLabProps> = ({
             </span>
           </label>
 
-          <div className="flex items-center gap-1 ml-auto">
+          <div className="flex items-center gap-1.5 ml-auto">
             <button
               type="button"
-              onClick={() =>
-                setParams((p) => ({
-                  ...p,
-                  pamPulseMode: p.pamPulseMode === 'narrow' ? 'flat-top' : 'narrow',
-                }))
-              }
-              className="px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] text-[10.5px] font-semibold text-[#1A1917] cursor-pointer"
+              onClick={() => setIsFsExtraOpen((v) => !v)}
+              aria-expanded={isFsExtraOpen}
+              aria-controls="pm-fullscreen-extra-controls"
+              className={`px-2 py-1 rounded border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                isFsExtraOpen
+                  ? 'bg-[#FBF4F0] border-[#C85A32]/40 text-[#C85A32]'
+                  : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#1A1917] hover:bg-[#F3F2EC]'
+              }`}
             >
-              PAM: {params.pamPulseMode}
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>More</span>
+              {isFsExtraOpen ? (
+                <ChevronDown className="w-3 h-3" />
+              ) : (
+                <ChevronUp className="w-3 h-3" />
+              )}
             </button>
+
+            <span className="h-4 w-px bg-[#E6E4DD] mx-0.5" aria-hidden="true" />
+
             <button
               type="button"
               onClick={() =>
-                setParams((p) => ({
-                  ...p,
-                  pwmEdgeMode:
-                    p.pwmEdgeMode === 'trailing'
-                      ? 'leading'
-                      : p.pwmEdgeMode === 'leading'
-                      ? 'centered'
-                      : 'trailing',
-                }))
+                playbackState === 'playing' ? handlePause() : setPlaybackState('playing')
               }
-              className="px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] text-[10.5px] font-semibold text-[#1A1917] cursor-pointer"
+              className="px-2 py-1 bg-[#FAF9F6] border border-[#E6E4DD] rounded text-[11px] font-semibold text-[#1A1917] hover:bg-[#F3F2EC] flex items-center gap-1 cursor-pointer"
             >
-              PWM: {params.pwmEdgeMode}
+              {playbackState === 'playing' ? (
+                <Pause className="w-3 h-3" />
+              ) : (
+                <Play className="w-3 h-3" />
+              )}
+              <span>{playbackState === 'playing' ? 'Pause' : 'Play'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsGridVisible((v) => !v)}
+              className={`px-2 py-1 rounded text-[11px] font-medium border flex items-center gap-1 cursor-pointer transition-colors ${
+                isGridVisible
+                  ? 'bg-[#FBF4F0] border-[#C85A32]/40 text-[#C85A32] font-semibold'
+                  : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#65635E] hover:text-[#1A1917]'
+              }`}
+            >
+              <Grid className="w-3 h-3" />
+              <span>Grid</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(false)}
+              className="px-2.5 py-1 bg-[#1A1917] text-white rounded text-[11px] font-semibold hover:bg-[#2C2A26] flex items-center gap-1 cursor-pointer"
+              title="Exit Fullscreen (Esc)"
+            >
+              <Minimize2 className="w-3 h-3" />
+              <span>Exit</span>
             </button>
           </div>
         </div>
+
+        {/* Collapsible Secondary Controls Dropdown */}
+        {isFsExtraOpen && (
+          <div
+            id="pm-fullscreen-extra-controls"
+            className="mt-2 pt-2 border-t border-[#E6E4DD] space-y-2 text-[11px] font-mono"
+          >
+            {/* Extra Sliders & Playback Speed */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <label className="flex items-center gap-2">
+                <span className="text-[#585651]">A_m</span>
+                <input
+                  type="range"
+                  min={0.2}
+                  max={1.5}
+                  step={0.05}
+                  value={params.messageAmpV}
+                  onChange={(e) =>
+                    setParams((p) => ({ ...p, messageAmpV: parseFloat(e.target.value) }))
+                  }
+                  className="w-20 accent-[#0284C7] cursor-pointer"
+                />
+                <span className="font-bold text-[#0284C7] tabular-nums w-12">
+                  ±{params.messageAmpV.toFixed(2)}V
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2">
+                <span className="text-[#585651]">A</span>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2.0}
+                  step={0.05}
+                  value={params.nominalPulseAmpV}
+                  onChange={(e) =>
+                    setParams((p) => ({ ...p, nominalPulseAmpV: parseFloat(e.target.value) }))
+                  }
+                  className="w-20 accent-[#1A1917] cursor-pointer"
+                />
+                <span className="font-bold text-[#1A1917] tabular-nums w-10">
+                  {params.nominalPulseAmpV.toFixed(2)}V
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2">
+                <span className="text-[#585651]">φ₀</span>
+                <input
+                  type="range"
+                  min={-25}
+                  max={25}
+                  step={5}
+                  value={params.timingOffsetPct}
+                  onChange={(e) =>
+                    setParams((p) => ({ ...p, timingOffsetPct: parseInt(e.target.value, 10) }))
+                  }
+                  className="w-20 accent-[#059669] cursor-pointer"
+                />
+                <span className="font-bold text-[#059669] tabular-nums w-9">
+                  {params.timingOffsetPct > 0
+                    ? `+${params.timingOffsetPct}`
+                    : params.timingOffsetPct}
+                  %
+                </span>
+              </label>
+
+              <div className="flex items-center gap-1 ml-auto">
+                <span className="text-[#75736E] mr-0.5">Speed</span>
+                {['0.25×', '0.5×', '1×', '2×', '4×'].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setSpeed(s)}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] cursor-pointer transition-colors ${
+                      speed === s
+                        ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917] hover:bg-[#F3F2EC]'
+                    }`}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Waveform, PAM/PWM Modes, Overlays & Presets */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="flex items-center gap-1">
+                <span className="text-[#75736E] mr-0.5">m(t)</span>
+                {(
+                  [
+                    { id: 'sine', label: 'Sine' },
+                    { id: 'twotone', label: '2-Tone' },
+                    { id: 'triangle', label: 'Tri' },
+                    { id: 'square', label: 'Sq' },
+                  ] as Array<{ id: PulseMessageShape; label: string }>
+                ).map((wf) => (
+                  <button
+                    key={wf.id}
+                    type="button"
+                    onClick={() => setParams((p) => ({ ...p, messageShape: wf.id }))}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] cursor-pointer transition-colors ${
+                      params.messageShape === wf.id
+                        ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917] hover:bg-[#F3F2EC]'
+                    }`}
+                  >
+                    {wf.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1">
+                <span className="text-[#75736E] mr-0.5">PAM</span>
+                {(
+                  [
+                    { id: 'narrow', label: 'Narrow' },
+                    { id: 'flat-top', label: 'Flat-Top' },
+                  ] as Array<{ id: PamPulseMode; label: string }>
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setParams((p) => ({ ...p, pamPulseMode: mode.id }))}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] cursor-pointer transition-colors ${
+                      params.pamPulseMode === mode.id
+                        ? 'bg-[#C85A32] text-white border-[#C85A32] font-bold'
+                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917] hover:bg-[#F3F2EC]'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+                {(
+                  [
+                    { id: 'bipolar', label: 'Bipolar' },
+                    { id: 'unipolar', label: 'Unipolar' },
+                  ] as Array<{ id: PamPolarityMode; label: string }>
+                ).map((pol) => (
+                  <button
+                    key={pol.id}
+                    type="button"
+                    onClick={() => setParams((p) => ({ ...p, pamPolarity: pol.id }))}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] cursor-pointer transition-colors ${
+                      params.pamPolarity === pol.id
+                        ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917] hover:bg-[#F3F2EC]'
+                    }`}
+                  >
+                    {pol.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1">
+                <span className="text-[#75736E] mr-0.5">PWM</span>
+                {(
+                  [
+                    { id: 'trailing', label: 'Trailing' },
+                    { id: 'leading', label: 'Leading' },
+                    { id: 'centered', label: 'Centered' },
+                  ] as Array<{ id: PwmEdgeMode; label: string }>
+                ).map((edge) => (
+                  <button
+                    key={edge.id}
+                    type="button"
+                    onClick={() => setParams((p) => ({ ...p, pwmEdgeMode: edge.id }))}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] cursor-pointer transition-colors ${
+                      params.pwmEdgeMode === edge.id
+                        ? 'bg-[#D97706] text-white border-[#D97706] font-bold'
+                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917] hover:bg-[#F3F2EC]'
+                    }`}
+                  >
+                    {edge.label}
+                  </button>
+                ))}
+              </div>
+
+              <label className="flex items-center gap-1 text-[10.5px] text-[#585651] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={params.syncSampleClockOverlay}
+                  onChange={(e) =>
+                    setParams((p) => ({ ...p, syncSampleClockOverlay: e.target.checked }))
+                  }
+                  className="accent-[#C85A32]"
+                />
+                <span>Markers</span>
+              </label>
+
+              <label className="flex items-center gap-1 text-[10.5px] text-[#585651] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={params.showPamEnvelope}
+                  onChange={(e) =>
+                    setParams((p) => ({ ...p, showPamEnvelope: e.target.checked }))
+                  }
+                  className="accent-[#0284C7]"
+                />
+                <span>Envelope</span>
+              </label>
+
+              <div className="flex items-center gap-1 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => applyPreset('nominal')}
+                  className="px-2 py-0.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[10px] font-semibold text-[#1A1917] cursor-pointer"
+                >
+                  Nominal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset('overmod')}
+                  className="px-2 py-0.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[10px] font-semibold text-[#C85A32] cursor-pointer"
+                >
+                  Over-Mod
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetParameters}
+                  className="px-2 py-0.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[10px] font-semibold text-[#585651] hover:text-[#1A1917] flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </DraggableFullscreenControls>
     </div>
   );
@@ -1484,6 +1757,7 @@ export const Module3_2_PulseModulation: React.FC<DigitalLabProps> = ({
       onToggleGrid={() => setIsGridVisible((v) => !v)}
       isFullscreen={isFullscreen}
       onToggleFullscreen={setIsFullscreen}
+      hideFullscreenHeader={true}
       isLiveSimulationReady={true}
       keyPrinciples={dynamicPrinciples}
       toolbarMeta={`Ts=${simResult.tsampMs.toFixed(1)}ms · Duty=${simResult.pwmMinDutyPct.toFixed(
