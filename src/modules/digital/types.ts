@@ -39,26 +39,41 @@ export const DEFAULT_SAMPLING_PARAMS: SamplingLabParams = {
 // ============================================================================
 // 3.2 Analog Pulse Modulation Lab
 // ============================================================================
-export type PulseMessageShape = 'sine' | 'triangle' | 'twotone';
+export type PulseMessageShape = 'sine' | 'twotone' | 'triangle' | 'square';
+export type PamPulseMode = 'narrow' | 'flat-top';
+export type PamPolarityMode = 'bipolar' | 'unipolar';
+export type PwmEdgeMode = 'trailing' | 'leading' | 'centered';
 
 export interface AnalogPulseParams {
   messageShape: PulseMessageShape;
   messageFreqHz: number;
   messageAmpV: number;
-  pulseRateHz: number; // fs
-  nominalDutyPct: number; // Resting PWM duty / PPM offset
-  modulationSensitivity: number; // k_a / k_w scaling
+  modulationSensitivity: number; // modulation index / depth μ (0.10 – 1.40)
+  pulseRateHz: number; // fs = 1 / Tsamp (Hz)
+  nominalPulseAmpV: number; // Constant amplitude A for PWM/PPM and reference scale for PAM (V)
+  nominalDutyPct: number; // Nominal PWM duty τ0 / Ts (%)
+  timingOffsetPct: number; // Frame timing / position offset φ0 (% of Ts)
+  pamPulseMode: PamPulseMode;
+  pamPolarity: PamPolarityMode;
+  pwmEdgeMode: PwmEdgeMode;
   syncSampleClockOverlay: boolean;
+  showPamEnvelope: boolean;
 }
 
 export const DEFAULT_ANALOG_PULSE_PARAMS: AnalogPulseParams = {
   messageShape: 'sine',
   messageFreqHz: 1.5,
   messageAmpV: 1.0,
+  modulationSensitivity: 0.8,
   pulseRateHz: 12,
+  nominalPulseAmpV: 1.2,
   nominalDutyPct: 45,
-  modulationSensitivity: 0.75,
+  timingOffsetPct: 0,
+  pamPulseMode: 'flat-top',
+  pamPolarity: 'bipolar',
+  pwmEdgeMode: 'trailing',
   syncSampleClockOverlay: true,
+  showPamEnvelope: true,
 };
 
 // ============================================================================
