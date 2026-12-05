@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Activity, Radio } from 'lucide-react';
-import { SignalModule, AMSubTopic, AM_MODULES } from '../data/modules';
+import { ArrowUpRight, Activity, Radio, Cpu } from 'lucide-react';
+import {
+  SignalModule,
+  AMSubTopic,
+  DigitalSubTopic,
+  AM_MODULES,
+  DIGITAL_MODULES,
+} from '../data/modules';
 import { ModuleGlyph } from './ModuleGlyphs';
 import { ModuleContextPanel } from './ModuleContextPanel';
 import { MathView } from './MathView';
@@ -8,6 +14,7 @@ import { MathView } from './MathView';
 interface ModuleExplorerProps {
   modules: SignalModule[];
   amModules?: AMSubTopic[];
+  digitalModules?: DigitalSubTopic[];
   selectedModuleId: string;
   onSelectModule: (module: SignalModule) => void;
   onOpenWorkspace: (path: string) => void;
@@ -16,26 +23,38 @@ interface ModuleExplorerProps {
 export const ModuleExplorer: React.FC<ModuleExplorerProps> = ({
   modules,
   amModules = AM_MODULES,
+  digitalModules = DIGITAL_MODULES,
   selectedModuleId,
   onSelectModule,
   onOpenWorkspace,
 }) => {
-  const [activeChapterTab, setActiveChapterTab] = useState<'signals' | 'am'>('signals');
+  const [activeChapterTab, setActiveChapterTab] = useState<'signals' | 'am' | 'digital'>('signals');
   const [selectedAmId, setSelectedAmId] = useState<string>(amModules[0]?.id || 'cam');
+  const [selectedDigitalId, setSelectedDigitalId] = useState<string>(
+    digitalModules[0]?.id || 'sampling'
+  );
 
-  const activeList: Array<SignalModule | AMSubTopic> =
-    activeChapterTab === 'signals' ? modules : amModules;
+  const activeList: Array<SignalModule | AMSubTopic | DigitalSubTopic> =
+    activeChapterTab === 'signals'
+      ? modules
+      : activeChapterTab === 'am'
+      ? amModules
+      : digitalModules;
 
-  const selectedModule: SignalModule | AMSubTopic =
+  const selectedModule: SignalModule | AMSubTopic | DigitalSubTopic =
     activeChapterTab === 'signals'
       ? modules.find((m) => m.id === selectedModuleId) || modules[0]
-      : amModules.find((m) => m.id === selectedAmId) || amModules[0];
+      : activeChapterTab === 'am'
+      ? amModules.find((m) => m.id === selectedAmId) || amModules[0]
+      : digitalModules.find((m) => m.id === selectedDigitalId) || digitalModules[0];
 
-  const handleSelectItem = (item: SignalModule | AMSubTopic) => {
+  const handleSelectItem = (item: SignalModule | AMSubTopic | DigitalSubTopic) => {
     if (activeChapterTab === 'signals') {
       onSelectModule(item as SignalModule);
-    } else {
+    } else if (activeChapterTab === 'am') {
       setSelectedAmId(item.id);
+    } else {
+      setSelectedDigitalId(item.id);
     }
   };
 
@@ -72,11 +91,13 @@ export const ModuleExplorer: React.FC<ModuleExplorerProps> = ({
           <p className="mt-1 text-sm text-[#585651]">
             {activeChapterTab === 'signals'
               ? 'Seven connected areas of signal analysis, each with its own workspace.'
-              : 'Six connected areas of modulation & demodulation, each with its own workspace.'}
+              : activeChapterTab === 'am'
+              ? 'Six connected areas of modulation & demodulation, each with its own workspace.'
+              : 'Six Chapter 5 digital modulation & signal conversion labs (3.1–3.6).'}
           </p>
         </div>
 
-        {/* Two-Chapter Segmented Tab Control */}
+        {/* Three-Chapter Segmented Tab Control */}
         <div
           role="tablist"
           aria-label="Lab chapters"
@@ -112,6 +133,21 @@ export const ModuleExplorer: React.FC<ModuleExplorerProps> = ({
             <span>Modulation/Demodulation</span>
             <span className="text-[10px] text-[#A8A69E] font-normal">01–06</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeChapterTab === 'digital'}
+            onClick={() => setActiveChapterTab('digital')}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-mono font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              activeChapterTab === 'digital'
+                ? 'bg-white text-[#C85A32] shadow-2xs border-[#E6E4DD]'
+                : 'border-transparent text-[#75736E] hover:text-[#1A1917]'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5 shrink-0" />
+            <span>Digital Modulation</span>
+            <span className="text-[10px] text-[#A8A69E] font-normal">3.1–3.6</span>
+          </button>
         </div>
       </div>
 
@@ -123,7 +159,9 @@ export const ModuleExplorer: React.FC<ModuleExplorerProps> = ({
           aria-label={
             activeChapterTab === 'signals'
               ? 'List of Signals & Processes modules'
-              : 'List of Modulation/Demodulation modules'
+              : activeChapterTab === 'am'
+              ? 'List of Modulation/Demodulation modules'
+              : 'List of Digital Modulation & Signal Conversion modules'
           }
         >
           {activeList.map((m, idx) => {

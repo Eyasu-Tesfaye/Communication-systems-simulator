@@ -10,24 +10,27 @@ import {
   ChevronRight,
   Radio,
   Activity,
+  Cpu,
   Sun,
   Moon,
 } from 'lucide-react';
-import { MODULES, AM_MODULES } from '../data/modules';
+import { MODULES, AM_MODULES, DIGITAL_MODULES } from '../data/modules';
 import { ModuleGlyph } from './ModuleGlyphs';
 import { useTheme } from '../context/ThemeContext';
 
 interface NavigationRailProps {
   currentSection?: string;
-  activeChapter?: 'signals' | 'am';
+  activeChapter?: 'signals' | 'am' | 'digital';
   isWorkspaceHub?: boolean;
   currentModuleNumber?: number;
   currentAmId?: string;
+  currentDigitalId?: string;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
-  onSelectChapter: (chapter: 'signals' | 'am') => void;
+  onSelectChapter: (chapter: 'signals' | 'am' | 'digital') => void;
   onSelectModule: (moduleNumber: number) => void;
   onSelectAmSubTopic: (subTopicId: string) => void;
+  onSelectDigitalSubTopic: (subTopicId: string) => void;
   onOpenSettings: () => void;
   onNavigateHome: () => void;
 }
@@ -38,11 +41,13 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   isWorkspaceHub,
   currentModuleNumber = 1,
   currentAmId = 'cam',
+  currentDigitalId = 'sampling',
   isCollapsed,
   onToggleCollapse,
   onSelectChapter,
   onSelectModule,
   onSelectAmSubTopic,
+  onSelectDigitalSubTopic,
   onOpenSettings,
   onNavigateHome,
 }) => {
@@ -54,15 +59,22 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   // Mutually exclusive section collapse/expand states (auto-collapse inactive section)
   const [isSignalsOpen, setIsSignalsOpen] = useState(activeChapter === 'signals');
   const [isAmOpen, setIsAmOpen] = useState(activeChapter === 'am');
+  const [isDigitalOpen, setIsDigitalOpen] = useState(activeChapter === 'digital');
 
-  // Collapse the inactive section whenever activeChapter changes
+  // Collapse inactive sections whenever activeChapter changes
   useEffect(() => {
     if (activeChapter === 'am') {
       setIsAmOpen(true);
       setIsSignalsOpen(false);
+      setIsDigitalOpen(false);
+    } else if (activeChapter === 'digital') {
+      setIsDigitalOpen(true);
+      setIsSignalsOpen(false);
+      setIsAmOpen(false);
     } else {
       setIsSignalsOpen(true);
       setIsAmOpen(false);
+      setIsDigitalOpen(false);
     }
   }, [activeChapter]);
 
@@ -181,7 +193,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
             )}
           </div>
 
-          {/* Top-Level Section Switch (Segmented Control - Clean without 'Chapter' wording) */}
+          {/* Top-Level Section Switch (Segmented Control) */}
           {isCollapsed ? (
             /* Collapsed: Quick section icons */
             <div className="flex flex-col items-center gap-1.5 pb-2.5 mb-2 border-b border-[#E6E4DD]">
@@ -190,6 +202,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                 onClick={() => {
                   setIsSignalsOpen(true);
                   setIsAmOpen(false);
+                  setIsDigitalOpen(false);
                   onSelectChapter('signals');
                 }}
                 className={`relative flex items-center justify-center w-9 h-8 rounded text-xs font-mono font-bold transition-all cursor-pointer ${
@@ -207,6 +220,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                 onClick={() => {
                   setIsAmOpen(true);
                   setIsSignalsOpen(false);
+                  setIsDigitalOpen(false);
                   onSelectChapter('am');
                 }}
                 className={`relative flex items-center justify-center w-9 h-8 rounded text-xs font-mono font-bold transition-all cursor-pointer ${
@@ -214,24 +228,43 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                     ? 'bg-[#FBF4F0] text-[#C85A32] border border-[#C85A32]/40 shadow-2xs'
                     : 'text-[#75736E] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
                 }`}
-                title="Modulation/Demodulation (01–06)"
+                title="Modulation/Demodulation (2.1–2.6)"
                 aria-label="Modulation/Demodulation"
               >
                 <Radio className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDigitalOpen(true);
+                  setIsSignalsOpen(false);
+                  setIsAmOpen(false);
+                  onSelectChapter('digital');
+                }}
+                className={`relative flex items-center justify-center w-9 h-8 rounded text-xs font-mono font-bold transition-all cursor-pointer ${
+                  activeChapter === 'digital'
+                    ? 'bg-[#FBF4F0] text-[#C85A32] border border-[#C85A32]/40 shadow-2xs'
+                    : 'text-[#75736E] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
+                }`}
+                title="Digital Modulation & Conversion (3.1–3.6)"
+                aria-label="Digital Modulation & Conversion"
+              >
+                <Cpu className="w-4 h-4" />
               </button>
             </div>
           ) : (
             /* Expanded: Segmented horizontal section selector */
             <div className="mb-2.5">
-              <div className="p-0.5 bg-[#FAF9F6] border border-[#E6E4DD] rounded-lg flex items-center gap-0.5">
+              <div className="p-0.5 bg-[#FAF9F6] border border-[#E6E4DD] rounded-lg grid grid-cols-3 gap-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     setIsSignalsOpen(true);
                     setIsAmOpen(false);
+                    setIsDigitalOpen(false);
                     onSelectChapter('signals');
                   }}
-                  className={`shrink-0 py-1 px-2 text-[10.5px] font-mono font-semibold rounded transition-all text-center cursor-pointer flex items-center justify-center gap-1 ${
+                  className={`py-1 px-1 text-[10px] font-mono font-semibold rounded transition-all text-center cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
                     activeChapter === 'signals'
                       ? 'bg-white text-[#C85A32] shadow-2xs border border-[#E6E4DD]/80 font-bold'
                       : 'text-[#75736E] hover:text-[#1A1917]'
@@ -239,16 +272,17 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                   title="Signals & Random Processes"
                 >
                   <Activity className="w-3 h-3 shrink-0" />
-                  <span>Signals</span>
+                  <span className="truncate">Signals</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setIsAmOpen(true);
                     setIsSignalsOpen(false);
+                    setIsDigitalOpen(false);
                     onSelectChapter('am');
                   }}
-                  className={`flex-1 min-w-0 py-1 px-1.5 text-[10px] font-mono font-semibold tracking-tight rounded transition-all text-center cursor-pointer flex items-center justify-center gap-1 ${
+                  className={`py-1 px-1 text-[10px] font-mono font-semibold rounded transition-all text-center cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
                     activeChapter === 'am'
                       ? 'bg-white text-[#C85A32] shadow-2xs border border-[#E6E4DD]/80 font-bold'
                       : 'text-[#75736E] hover:text-[#1A1917]'
@@ -256,7 +290,25 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                   title="Modulation/Demodulation"
                 >
                   <Radio className="w-3 h-3 shrink-0" />
-                  <span className="truncate">Modulation/Demodulation</span>
+                  <span className="truncate">Analog</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDigitalOpen(true);
+                    setIsSignalsOpen(false);
+                    setIsAmOpen(false);
+                    onSelectChapter('digital');
+                  }}
+                  className={`py-1 px-1 text-[10px] font-mono font-semibold rounded transition-all text-center cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
+                    activeChapter === 'digital'
+                      ? 'bg-white text-[#C85A32] shadow-2xs border border-[#E6E4DD]/80 font-bold'
+                      : 'text-[#75736E] hover:text-[#1A1917]'
+                  }`}
+                  title="Digital Modulation & Signal Conversion"
+                >
+                  <Cpu className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Digital</span>
                 </button>
               </div>
             </div>
@@ -276,7 +328,10 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                 onClick={() => {
                   const next = !isSignalsOpen;
                   setIsSignalsOpen(next);
-                  if (next) setIsAmOpen(false);
+                  if (next) {
+                    setIsAmOpen(false);
+                    setIsDigitalOpen(false);
+                  }
                 }}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded transition-colors text-left cursor-pointer group hover:bg-[#FAF9F6]"
                 title={isSignalsOpen ? 'Collapse Signals section' : 'Expand Signals section'}
@@ -301,6 +356,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                 const isActive =
                   !isWorkspace &&
                   currentSection !== 'am-view' &&
+                  currentSection !== 'digital-view' &&
                   currentModuleNumber === m.moduleNumber;
 
                 if (isCollapsed) {
@@ -398,7 +454,10 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                 onClick={() => {
                   const next = !isAmOpen;
                   setIsAmOpen(next);
-                  if (next) setIsSignalsOpen(false);
+                  if (next) {
+                    setIsSignalsOpen(false);
+                    setIsDigitalOpen(false);
+                  }
                 }}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded transition-colors text-left cursor-pointer group mt-2.5 hover:bg-[#FAF9F6]"
                 title={isAmOpen ? 'Collapse Modulation/Demodulation section' : 'Expand Modulation/Demodulation section'}
@@ -477,7 +536,129 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                         : 'bg-white border-[#E6E4DD] hover:border-[#D1CFCE] hover:bg-[#FAF9F6] text-[#585651]'
                     }`}
                   >
-                    {/* Module Number badge (01 to 05, matching Signal sidebar) */}
+                    <span
+                      className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                        isActive
+                          ? 'bg-[#C85A32] text-white'
+                          : 'bg-[#EFEFEA] text-[#75736E] group-hover:text-[#1A1917]'
+                      }`}
+                    >
+                      {sub.index}
+                    </span>
+
+                    <div
+                      className={`w-6 h-6 rounded flex items-center justify-center shrink-0 border ${
+                        isActive
+                          ? 'bg-white border-[#C85A32]/40 text-[#C85A32]'
+                          : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#75736E] group-hover:text-[#1A1917]'
+                      }`}
+                    >
+                      <ModuleGlyph id={sub.id} className="w-3.5 h-3.5" accent={isActive} />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`text-xs font-semibold truncate ${
+                          isActive ? 'text-[#1A1917]' : 'text-[#2D2B28] group-hover:text-[#1A1917]'
+                        }`}
+                      >
+                        {sub.name}
+                      </div>
+                      <div className="text-[10px] text-[#75736E] truncate mt-0.5">
+                        {sub.tag}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+            {/* ============================================================== */}
+            {/* SECTION 3: Digital Modulation & Signal Conversion (3.1–3.6)   */}
+            {/* ============================================================== */}
+            {!isCollapsed && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isDigitalOpen;
+                  setIsDigitalOpen(next);
+                  if (next) {
+                    setIsSignalsOpen(false);
+                    setIsAmOpen(false);
+                  }
+                }}
+                className="w-full flex items-center justify-between px-2 py-1.5 rounded transition-colors text-left cursor-pointer group mt-2.5 hover:bg-[#FAF9F6]"
+                title={isDigitalOpen ? 'Collapse Digital Modulation section' : 'Expand Digital Modulation section'}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {isDigitalOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-[#75736E] group-hover:text-[#1A1917] shrink-0" />
+                  )}
+                  <span className="text-[10px] font-mono uppercase tracking-wide font-bold truncate text-[#1A1917]">
+                    Digital Modulation
+                  </span>
+                </div>
+                <span className="text-[9px] font-mono text-[#A8A69E] shrink-0 ml-1">
+                  01–06
+                </span>
+              </button>
+            )}
+
+            {isDigitalOpen &&
+              DIGITAL_MODULES.map((sub) => {
+                const isActive =
+                  !isWorkspace &&
+                  currentSection === 'digital-view' &&
+                  currentDigitalId === sub.id;
+
+                if (isCollapsed) {
+                  return (
+                    <div key={sub.id} className="relative group w-full flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectChapter('digital');
+                          onSelectDigitalSubTopic(sub.id);
+                        }}
+                        className={`relative flex items-center justify-center w-10 h-10 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C85A32] cursor-pointer ${
+                          isActive
+                            ? 'bg-[#FBF4F0] text-[#C85A32] border border-[#C85A32]/40 shadow-2xs'
+                            : 'text-[#65635E] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
+                        }`}
+                        aria-label={`Module ${sub.index}: ${sub.name}`}
+                      >
+                        {isActive && (
+                          <span className="absolute left-0 top-2 bottom-2 w-[3px] bg-[#C85A32] rounded-r-full" />
+                        )}
+                        <ModuleGlyph id={sub.id} className="w-4 h-4" accent={isActive} />
+                      </button>
+
+                      <div
+                        role="tooltip"
+                        className="pointer-events-none absolute left-full ml-3 top-1/2 -translate-y-1/2 px-2.5 py-1.5 bg-[#1A1917] text-white text-xs font-medium rounded shadow-sm opacity-0 group-hover:opacity-100 transition-opacity duration-150 whitespace-nowrap z-50 flex flex-col"
+                      >
+                        <span className="font-bold text-[#C85A32]">Module {sub.index}</span>
+                        <span className="text-[11px] text-[#D1CFCE]">{sub.name}</span>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectChapter('digital');
+                      onSelectDigitalSubTopic(sub.id);
+                    }}
+                    className={`w-full flex items-center gap-2.5 p-2 rounded-md transition-all border text-left group cursor-pointer ${
+                      isActive
+                        ? 'bg-[#FBF4F0] border-[#C85A32]/40 text-[#C85A32] shadow-2xs'
+                        : 'bg-white border-[#E6E4DD] hover:border-[#D1CFCE] hover:bg-[#FAF9F6] text-[#585651]'
+                    }`}
+                  >
                     <span
                       className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
                         isActive
@@ -661,15 +842,16 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
               </div>
 
               {/* Mobile Section Switcher */}
-              <div className="mt-4 p-1 bg-[#FAF9F6] border border-[#E6E4DD] rounded-lg flex items-center gap-1">
+              <div className="mt-4 p-1 bg-[#FAF9F6] border border-[#E6E4DD] rounded-lg grid grid-cols-3 gap-1">
                 <button
                   type="button"
                   onClick={() => {
                     setIsSignalsOpen(true);
                     setIsAmOpen(false);
+                    setIsDigitalOpen(false);
                     onSelectChapter('signals');
                   }}
-                  className={`shrink-0 py-1.5 px-2.5 text-xs font-mono font-semibold rounded transition-all text-center ${
+                  className={`py-1.5 px-1.5 text-[11px] font-mono font-semibold rounded transition-all text-center ${
                     activeChapter === 'signals'
                       ? 'bg-white text-[#C85A32] shadow-2xs font-bold'
                       : 'text-[#75736E]'
@@ -682,22 +864,43 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                   onClick={() => {
                     setIsAmOpen(true);
                     setIsSignalsOpen(false);
+                    setIsDigitalOpen(false);
                     onSelectChapter('am');
                   }}
-                  className={`flex-1 min-w-0 py-1.5 px-2 text-[11px] font-mono font-semibold rounded transition-all text-center truncate ${
+                  className={`py-1.5 px-1.5 text-[11px] font-mono font-semibold rounded transition-all text-center truncate ${
                     activeChapter === 'am'
                       ? 'bg-white text-[#C85A32] shadow-2xs font-bold'
                       : 'text-[#75736E]'
                   }`}
                 >
-                  Modulation/Demodulation
+                  Analog Mod
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDigitalOpen(true);
+                    setIsSignalsOpen(false);
+                    setIsAmOpen(false);
+                    onSelectChapter('digital');
+                  }}
+                  className={`py-1.5 px-1.5 text-[11px] font-mono font-semibold rounded transition-all text-center truncate ${
+                    activeChapter === 'digital'
+                      ? 'bg-white text-[#C85A32] shadow-2xs font-bold'
+                      : 'text-[#75736E]'
+                  }`}
+                >
+                  Digital
                 </button>
               </div>
 
               {/* Module List in Drawer */}
               <div className="mt-4 pt-1">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E] mb-2 px-1">
-                  {activeChapter === 'signals' ? 'Signals & Processes (01–07)' : 'Modulation/Demodulation (01–06)'}
+                  {activeChapter === 'signals'
+                    ? 'Signals & Processes (01–07)'
+                    : activeChapter === 'am'
+                    ? 'Modulation/Demodulation (01–06)'
+                    : 'Digital Modulation (01–06)'}
                 </div>
 
                 <nav className="flex flex-col gap-1" aria-label="Mobile Module Items">
@@ -706,6 +909,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                         const isActive =
                           !isWorkspace &&
                           currentSection !== 'am-view' &&
+                          currentSection !== 'digital-view' &&
                           currentModuleNumber === m.moduleNumber;
                         return (
                           <button
@@ -727,7 +931,8 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                           </button>
                         );
                       })
-                    : AM_MODULES.map((sub) => {
+                    : activeChapter === 'am'
+                    ? AM_MODULES.map((sub) => {
                         const isActive =
                           !isWorkspace &&
                           currentSection === 'am-view' &&
@@ -737,6 +942,31 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                             key={sub.id}
                             onClick={() => {
                               onSelectAmSubTopic(sub.id);
+                              setMobileDrawerOpen(false);
+                            }}
+                            className={`flex items-center gap-2.5 w-full px-2.5 py-2 rounded-md text-xs font-medium transition-colors text-left cursor-pointer ${
+                              isActive
+                                ? 'bg-[#FBF4F0] text-[#C85A32] border border-[#C85A32]/20 font-semibold'
+                                : 'text-[#484642] hover:bg-[#FAF9F6]'
+                            }`}
+                          >
+                            <span className="font-mono text-[10px] bg-[#EFEFEA] px-1.5 py-0.5 rounded font-bold text-[#1A1917]">
+                              {sub.index}
+                            </span>
+                            <span className="truncate flex-1">{sub.name}</span>
+                          </button>
+                        );
+                      })
+                    : DIGITAL_MODULES.map((sub) => {
+                        const isActive =
+                          !isWorkspace &&
+                          currentSection === 'digital-view' &&
+                          currentDigitalId === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            onClick={() => {
+                              onSelectDigitalSubTopic(sub.id);
                               setMobileDrawerOpen(false);
                             }}
                             className={`flex items-center gap-2.5 w-full px-2.5 py-2 rounded-md text-xs font-medium transition-colors text-left cursor-pointer ${

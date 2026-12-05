@@ -406,6 +406,197 @@ export const AM_MODULES: AMSubTopic[] = [
   }
 ];
 
+export interface DigitalSubTopic {
+  id: string;
+  code: string;
+  moduleNumber: string;
+  index: string;
+  filename: string;
+  name: string;
+  shortName: string;
+  chapterRef: string;
+  path: string;
+  legacyPaths: string[];
+  description: string;
+  tag: string;
+  topics: [string, string, string];
+  formula: string;
+  formulaLabel: string;
+  keywords: string[];
+  parameterHighlights: string[];
+}
+
+export const DIGITAL_MODULES: DigitalSubTopic[] = [
+  {
+    id: 'sampling',
+    code: '01',
+    moduleNumber: '3.1',
+    index: '01',
+    filename: 'Module3_1_Sampling.tsx',
+    name: 'Sampling & Aliasing Lab',
+    shortName: 'Sampling & Aliasing',
+    chapterRef: 'Chapter 5 · pp. 1–12',
+    path: '/digital/sampling',
+    legacyPaths: ['/sampling', '/digital', '/digital/3.1', '/3.1', '/module-3.1'],
+    description: 'Explore continuous-to-discrete sampling, Nyquist rate thresholds, spectral replication, aliasing distortion, ideal impulse vs. natural/flat-top aperture effects, and anti-aliasing low-pass filtering.',
+    tag: 'Sampling Theorem & Aliasing',
+    topics: [
+      'Nyquist-Shannon Criterion: fs ≥ 2W & Spectral Replica Spacing at k·fs',
+      'Sampling Modes: Ideal Impulse Train, Natural Gated & Flat-Top Hold (Sinc Roll-off)',
+      'Anti-Aliasing Pre-Filter Protection & Low-Pass Sinc Interpolation Recovery'
+    ],
+    formula: 'X_s(f) = f_s \\sum_{k=-\\infty}^{\\infty} X(f - k f_s), \\quad f_s \\ge 2W',
+    formulaLabel: 'Sampled Signal Spectrum & Nyquist Condition',
+    keywords: ['sampling', 'nyquist', 'aliasing', 'flat-top', 'natural sampling', 'impulse train', 'anti-aliasing', 'spectral replicas'],
+    parameterHighlights: [
+      'Signal Bandwidth / Freq (W / f₀)',
+      'Sampling Rate (fs)',
+      'Sampling Mode (Ideal / Natural / Flat-Top)',
+      'Anti-Aliasing LPF Toggle'
+    ]
+  },
+  {
+    id: 'analog-pulse',
+    code: '02',
+    moduleNumber: '3.2',
+    index: '02',
+    filename: 'Module3_2_PulseModulation.tsx',
+    name: 'Analog Pulse Modulation Lab',
+    shortName: 'PAM / PWM / PPM',
+    chapterRef: 'Chapter 5 · pp. 13–21',
+    path: '/digital/pulse-modulation',
+    legacyPaths: ['/pulse-modulation', '/pam', '/pwm', '/ppm', '/digital/3.2', '/3.2', '/module-3.2'],
+    description: 'Compare synchronized time-domain analog pulse modulation schemes—Pulse Amplitude (PAM), Pulse Width (PWM), and Pulse Position (PPM)—sharing a common message waveform and sampling clock.',
+    tag: 'PAM · PWM · PPM Time-Axis Lab',
+    topics: [
+      'Pulse Amplitude Modulation (PAM): Sampled Envelope Scaling vs. Flat-Top Aperture',
+      'Pulse Width Modulation (PWM): Leading/Trailing Edge Duty-Cycle Encoding',
+      'Pulse Position Modulation (PPM): Constant-Energy Time-Shift Encoding & Noise Immunity'
+    ],
+    formula: 's_{PAM}(t) = \\sum_{n} m(nT_s)\\, p(t - nT_s), \\quad \\tau_n = \\tau_0 + k_w m(nT_s)',
+    formulaLabel: 'Synchronized PAM Amplitude & PWM/PPM Timing Laws',
+    keywords: ['pam', 'pwm', 'ppm', 'pulse modulation', 'duty cycle', 'pulse position', 'sample clock', 'time-domain'],
+    parameterHighlights: [
+      'Message Shape & Frequency (fm)',
+      'Message Amplitude (Am)',
+      'Pulse Repetition Rate (fs)',
+      'Modulation Sensitivity / Duty Bias'
+    ]
+  },
+  {
+    id: 'quantization-pcm',
+    code: '03',
+    moduleNumber: '3.3',
+    index: '03',
+    filename: 'Module3_3_QuantizationPCM.tsx',
+    name: 'Quantization & PCM Lab',
+    shortName: 'Quantization & PCM',
+    chapterRef: 'Chapter 5 · pp. 22–32',
+    path: '/digital/pcm',
+    legacyPaths: ['/pcm', '/quantization', '/digital/3.3', '/3.3', '/module-3.3'],
+    description: 'Analyze uniform vs. companded (μ-law / A-law) mid-rise and mid-tread quantizers, quantization error signals, nq-bit binary PCM codewords, theoretical SQNR, and output serial bit rate.',
+    tag: 'Uniform & Companded PCM',
+    topics: [
+      'Uniform Quantization Staircase: L = 2^{nq} Levels & Step Size Δ = 2V_max / L',
+      'Non-Uniform Companding (μ-Law / A-Law) for Low-Amplitude Dynamic Range Gain',
+      'Signal-to-Quantization-Noise Ratio (SQNR ≈ 6.02 nq + 1.76 dB) & Bit Rate Rb = nq fs'
+    ],
+    formula: '\\text{SQNR}_{\\text{dB}} \\approx 6.02\\, n_q + 1.76\\text{ dB}, \\quad R_b = n_q f_s',
+    formulaLabel: 'Uniform PCM SQNR & Serial Bit-Rate Law',
+    keywords: ['pcm', 'quantization', 'sqnr', 'companding', 'mu-law', 'a-law', 'bit depth', 'codeword', 'step size'],
+    parameterHighlights: [
+      'Bit Depth (nq = 2 to 8 bits)',
+      'Input Dynamic Range (±Vmax)',
+      'Quantizer Law (Uniform / μ-Law / A-Law)',
+      'Sampling Rate (fs)'
+    ]
+  },
+  {
+    id: 'line-coding',
+    code: '04',
+    moduleNumber: '3.4',
+    index: '04',
+    filename: 'Module3_4_LineCoding.tsx',
+    name: 'Baseband Line Coding & Pulse Shaping Lab',
+    shortName: 'Line Coding & Shaping',
+    chapterRef: 'Chapter 5 · pp. 33–41',
+    path: '/digital/line-coding',
+    legacyPaths: ['/line-coding', '/pulse-shaping', '/digital/3.4', '/3.4', '/module-3.4'],
+    description: 'Inspect baseband binary encoding formats—Unipolar NRZ, Polar NRZ, Unipolar RZ, Bipolar AMI, and Manchester—alongside rectangular vs. raised-cosine pulse shaping (roll-off α) for ISI control.',
+    tag: 'Line Codes & Nyquist Pulse Shaping',
+    topics: [
+      'Multi-Format Line Coding: DC Component, Clock Recovery Transitions & Bipolar Parity',
+      'Nyquist Zero-ISI Criterion & Raised-Cosine Roll-off Factor (α = 0.0 to 1.0)',
+      'Excess Bandwidth Trade-off: B_T = R_b(1 + α)/2 vs. Time-Domain Sidelobe Decay'
+    ],
+    formula: 'H_{RC}(f) \\;\\leftrightarrow\\; p(t) = \\text{sinc}\\!\\left(\\frac{t}{T_b}\\right)\\frac{\\cos(\\pi \\alpha t / T_b)}{1 - (2\\alpha t / T_b)^2}',
+    formulaLabel: 'Raised-Cosine Zero-ISI Pulse Shaping Impulse Response',
+    keywords: ['line coding', 'nrz', 'rz', 'ami', 'manchester', 'raised cosine', 'roll-off', 'isi', 'pulse shaping'],
+    parameterHighlights: [
+      'Bit Sequence / PRBS Pattern',
+      'Pulse Shape (Rectangular vs. Raised-Cosine)',
+      'Roll-Off Factor (α = 0.0 to 1.0)',
+      'Bit Rate (Rb)'
+    ]
+  },
+  {
+    id: 'iq-constellation',
+    code: '05',
+    moduleNumber: '3.5',
+    index: '05',
+    filename: 'Module3_5_IQConstellation.tsx',
+    name: 'I/Q Upconversion & Constellation Lab',
+    shortName: 'I/Q & Constellation',
+    chapterRef: 'Chapter 5 · pp. 42–49',
+    path: '/digital/iq-constellation',
+    legacyPaths: ['/iq-constellation', '/constellation', '/qam', '/digital/3.5', '/3.5', '/module-3.5'],
+    description: 'Visualize quadrature carrier upconversion s(t) = I(t)cos(2πfct) − Q(t)sin(2πfct), baseband vs. passband spectra, AWGN constellation scatter, and M-ary spectral efficiency.',
+    tag: 'Quadrature Upconversion & I/Q Plane',
+    topics: [
+      'Quadrature Carrier Mapping: In-Phase (I) & Quadrature (Q) Orthogonal Basis',
+      'Baseband-to-Passband Spectral Translation & Occupied Passband Bandwidth',
+      'AWGN Channel Cloud Dispersion (Eb/N0) & Spectral Efficiency η = log₂(M)/(1+α)'
+    ],
+    formula: 's(t) = I(t)\\cos(2\\pi f_c t) - Q(t)\\sin(2\\pi f_c t), \\quad \\eta = \\frac{\\log_2 M}{1 + \\alpha}',
+    formulaLabel: 'Quadrature Passband Upconversion & Spectral Efficiency',
+    keywords: ['iq', 'constellation', 'upconversion', 'qpsk', 'qam', 'awgn', 'spectral efficiency', 'symbol rate'],
+    parameterHighlights: [
+      'Constellation Order (BPSK / QPSK / 16-QAM)',
+      'Carrier Frequency (fc) & Symbol Rate (Rs)',
+      'AWGN Noise Level (Eb/N0)',
+      'Roll-off Factor (α)'
+    ]
+  },
+  {
+    id: 'binary-passband',
+    code: '06',
+    moduleNumber: '3.6',
+    index: '06',
+    filename: 'Module3_6_BinaryPassband.tsx',
+    name: 'Binary Passband Lab',
+    shortName: 'BASK / BFSK / BPSK',
+    chapterRef: 'Chapter 5 · pp. 50–58',
+    path: '/digital/binary-passband',
+    legacyPaths: ['/binary-passband', '/bask', '/bfsk', '/bpsk', '/digital/3.6', '/3.6', '/module-3.6'],
+    description: 'Side-by-side comparison of Binary Amplitude (BASK/OOK), Frequency (BFSK), and Phase (BPSK) Shift Keying across time-domain waveforms, passband spectra, coherent/noncoherent detection, and BER curves.',
+    tag: 'BASK · BFSK · BPSK Comparison',
+    topics: [
+      'Waveform & Spectrum Comparison: Envelope On-Off vs. Dual-Tone Δf vs. 180° Phase Reversal',
+      'BFSK Orthogonality Condition (Δf = k / 2Tb) & Occupied Passband Bandwidth',
+      'Theoretical AWGN Bit-Error-Rate (BER) Performance vs. Eb/N0 (dB)'
+    ],
+    formula: 'P_{b,\\text{BPSK}} = Q\\!\\left(\\sqrt{\\frac{2E_b}{N_0}}\\right), \\quad P_{b,\\text{BFSK}} = Q\\!\\left(\\sqrt{\\frac{E_b}{N_0}}\\right), \\quad P_{b,\\text{OOK}} = Q\\!\\left(\\sqrt{\\frac{E_b}{2N_0}}\\right)',
+    formulaLabel: 'Coherent Binary Passband Bit-Error-Rate Hierarchy',
+    keywords: ['bask', 'ook', 'bfsk', 'bpsk', 'passband', 'ber', 'eb/n0', 'tone spacing', 'detection'],
+    parameterHighlights: [
+      'Input Bit Sequence',
+      'BFSK Tone Spacing (Δf)',
+      'Channel SNR / Eb/N0 (dB)',
+      'Detection Architecture (Coherent / Noncoherent)'
+    ]
+  }
+];
+
 export function findModuleByPathOrId(pathOrId: string): SignalModule | undefined {
   const clean = pathOrId.trim().replace(/\/+$/, '') || '/';
   return MODULES.find(
@@ -428,15 +619,30 @@ export function findAMModuleByPathOrId(pathOrId: string): AMSubTopic | undefined
   );
 }
 
+export function findDigitalModuleByPathOrId(pathOrId: string): DigitalSubTopic | undefined {
+  const clean = pathOrId.trim().replace(/\/+$/, '') || '/';
+  return DIGITAL_MODULES.find(
+    (m) =>
+      m.id === clean ||
+      m.moduleNumber === clean ||
+      m.code.toLowerCase() === clean.toLowerCase() ||
+      m.path === clean ||
+      m.legacyPaths.includes(clean)
+  );
+}
+
 export type AnyLabModule =
   | { type: 'signals'; module: SignalModule }
-  | { type: 'am'; module: AMSubTopic };
+  | { type: 'am'; module: AMSubTopic }
+  | { type: 'digital'; module: DigitalSubTopic };
 
 export function findAnyModuleByPathOrId(pathOrId: string): AnyLabModule | undefined {
   const sig = findModuleByPathOrId(pathOrId);
   if (sig) return { type: 'signals', module: sig };
   const am = findAMModuleByPathOrId(pathOrId);
   if (am) return { type: 'am', module: am };
+  const dig = findDigitalModuleByPathOrId(pathOrId);
+  if (dig) return { type: 'digital', module: dig };
   return undefined;
 }
 

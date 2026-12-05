@@ -8,10 +8,11 @@ import { useRouter } from './router';
 import {
   MODULES,
   AM_MODULES,
+  DIGITAL_MODULES,
   SignalModule,
-  AMSubTopic,
   findModuleByPathOrId,
   findAMModuleByPathOrId,
+  findDigitalModuleByPathOrId,
 } from './data/modules';
 import { NavigationRail } from './components/NavigationRail';
 import { WorkspaceHeader } from './components/WorkspaceHeader';
@@ -38,12 +39,23 @@ import {
   Module2_6_AM_PM,
 } from './modules/am';
 
+// Digital Modulation & Signal Conversion Modules (3.1 – 3.6):
+import {
+  Module3_1_Sampling,
+  Module3_2_PulseModulation,
+  Module3_3_QuantizationPCM,
+  Module3_4_LineCoding,
+  Module3_5_IQConstellation,
+  Module3_6_BinaryPassband,
+} from './modules/digital';
+
 export default function App() {
   const { currentPath, navigate } = useRouter();
-  const [activeSection, setActiveSection] = useState<'workspace' | 'modules' | 'module-view' | 'am-view'>('workspace');
-  const [activeChapter, setActiveChapter] = useState<'signals' | 'am'>('signals');
+  const [activeSection, setActiveSection] = useState<'workspace' | 'modules' | 'module-view' | 'am-view' | 'digital-view'>('workspace');
+  const [activeChapter, setActiveChapter] = useState<'signals' | 'am' | 'digital'>('signals');
   const [currentModuleNumber, setCurrentModuleNumber] = useState<number>(1); // Default to Module 1 Convolution
   const [currentAmId, setCurrentAmId] = useState<string>('cam'); // Default to CAM
+  const [currentDigitalId, setCurrentDigitalId] = useState<string>('sampling'); // Default to 3.1 Sampling
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [showSubtleGrid, setShowSubtleGrid] = useState<boolean>(false);
@@ -57,6 +69,15 @@ export default function App() {
       setCurrentModuleNumber(MODULES[0].moduleNumber);
       setActiveChapter('signals');
     } else {
+      // Check if it matches a Digital Modulation sub-lab (3.1 – 3.6)
+      const digitalFound = findDigitalModuleByPathOrId(currentPath);
+      if (digitalFound) {
+        setCurrentDigitalId(digitalFound.id);
+        setActiveChapter('digital');
+        setActiveSection('digital-view');
+        return;
+      }
+
       // Check if it matches an AM Sub-topic
       const amFound = findAMModuleByPathOrId(currentPath);
       if (amFound) {
@@ -109,19 +130,45 @@ export default function App() {
     [navigate]
   );
 
-  // Switch between Signals and Modulation/Demodulation
+  // Jump directly to a Digital Modulation sub-lab by id (sampling .. binary-passband)
+  const handleSelectDigitalSubTopic = useCallback(
+    (subTopicId: string) => {
+      const target = DIGITAL_MODULES.find((m) => m.id === subTopicId);
+      if (target) {
+        setCurrentDigitalId(target.id);
+        setActiveChapter('digital');
+        setActiveSection('digital-view');
+        navigate(target.path);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [navigate]
+  );
+
+  // Switch between Signals, Modulation/Demodulation, and Digital Modulation
   const handleSelectChapter = useCallback(
-    (chapter: 'signals' | 'am') => {
+    (chapter: 'signals' | 'am' | 'digital') => {
       setActiveChapter(chapter);
       if (chapter === 'am') {
         const target = AM_MODULES.find((m) => m.id === currentAmId) || AM_MODULES[0];
         handleSelectAmSubTopic(target.id);
+      } else if (chapter === 'digital') {
+        const target =
+          DIGITAL_MODULES.find((m) => m.id === currentDigitalId) || DIGITAL_MODULES[0];
+        handleSelectDigitalSubTopic(target.id);
       } else {
         const target = MODULES.find((m) => m.moduleNumber === currentModuleNumber) || MODULES[0];
         handleSelectModuleNumber(target.moduleNumber);
       }
     },
-    [currentAmId, currentModuleNumber, handleSelectAmSubTopic, handleSelectModuleNumber]
+    [
+      currentAmId,
+      currentDigitalId,
+      currentModuleNumber,
+      handleSelectAmSubTopic,
+      handleSelectDigitalSubTopic,
+      handleSelectModuleNumber,
+    ]
   );
 
   // Return to workspace hub
@@ -149,6 +196,10 @@ export default function App() {
           if (num >= 1 && num <= AM_MODULES.length) {
             handleSelectAmSubTopic(AM_MODULES[num - 1].id);
           }
+        } else if (activeChapter === 'digital') {
+          if (num >= 1 && num <= DIGITAL_MODULES.length) {
+            handleSelectDigitalSubTopic(DIGITAL_MODULES[num - 1].id);
+          }
         } else {
           handleSelectModuleNumber(num);
         }
@@ -158,6 +209,11 @@ export default function App() {
           const idx = AM_MODULES.findIndex((m) => m.id === currentAmId);
           const prev = idx > 0 ? AM_MODULES[idx - 1] : AM_MODULES[AM_MODULES.length - 1];
           handleSelectAmSubTopic(prev.id);
+        } else if (activeChapter === 'digital') {
+          const idx = DIGITAL_MODULES.findIndex((m) => m.id === currentDigitalId);
+          const prev =
+            idx > 0 ? DIGITAL_MODULES[idx - 1] : DIGITAL_MODULES[DIGITAL_MODULES.length - 1];
+          handleSelectDigitalSubTopic(prev.id);
         } else {
           const prev = currentModuleNumber > 1 ? currentModuleNumber - 1 : 7;
           handleSelectModuleNumber(prev);
@@ -168,6 +224,11 @@ export default function App() {
           const idx = AM_MODULES.findIndex((m) => m.id === currentAmId);
           const next = idx < AM_MODULES.length - 1 ? AM_MODULES[idx + 1] : AM_MODULES[0];
           handleSelectAmSubTopic(next.id);
+        } else if (activeChapter === 'digital') {
+          const idx = DIGITAL_MODULES.findIndex((m) => m.id === currentDigitalId);
+          const next =
+            idx < DIGITAL_MODULES.length - 1 ? DIGITAL_MODULES[idx + 1] : DIGITAL_MODULES[0];
+          handleSelectDigitalSubTopic(next.id);
         } else {
           const next = currentModuleNumber < 7 ? currentModuleNumber + 1 : 1;
           handleSelectModuleNumber(next);
@@ -180,12 +241,43 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeChapter, currentAmId, currentModuleNumber, handleSelectAmSubTopic, handleSelectModuleNumber]);
+  }, [
+    activeChapter,
+    currentAmId,
+    currentDigitalId,
+    currentModuleNumber,
+    handleSelectAmSubTopic,
+    handleSelectDigitalSubTopic,
+    handleSelectModuleNumber,
+  ]);
 
   const handleBrowseModules = () => {
     setActiveSection('modules');
     document.getElementById('module-explorer')?.scrollIntoView({ behavior: 'smooth' });
   };
+
+  // Shared cross-chapter path/ID navigation helper
+  const handleCrossChapterNavigate = useCallback(
+    (pathOrId: string) => {
+      const dig = findDigitalModuleByPathOrId(pathOrId);
+      if (dig) {
+        handleSelectDigitalSubTopic(dig.id);
+        return;
+      }
+      const am = findAMModuleByPathOrId(pathOrId);
+      if (am) {
+        handleSelectAmSubTopic(am.id);
+        return;
+      }
+      const sig = findModuleByPathOrId(pathOrId);
+      if (sig) {
+        handleSelectModuleNumber(sig.moduleNumber);
+        return;
+      }
+      navigate(pathOrId);
+    },
+    [handleSelectAmSubTopic, handleSelectDigitalSubTopic, handleSelectModuleNumber, navigate]
+  );
 
   // Render the active module component slot for Signals & Random Processes
   const renderActiveModuleSlot = () => {
@@ -195,12 +287,7 @@ export default function App() {
         if (typeof pathOrNum === 'number') {
           handleSelectModuleNumber(pathOrNum);
         } else {
-          const mod = findModuleByPathOrId(pathOrNum);
-          if (mod) handleSelectModuleNumber(mod.moduleNumber);
-          else {
-            const amMod = findAMModuleByPathOrId(pathOrNum);
-            if (amMod) handleSelectAmSubTopic(amMod.id);
-          }
+          handleCrossChapterNavigate(pathOrNum);
         }
       },
       isInstructorMode: true,
@@ -228,17 +315,6 @@ export default function App() {
 
   // Render the active view for Modulation/Demodulation (2.1 to 2.6)
   const renderActiveAmSlot = () => {
-    const handleAmNavigate = (path: string) => {
-      const am = findAMModuleByPathOrId(path);
-      if (am) {
-        handleSelectAmSubTopic(am.id);
-      } else {
-        const sig = findModuleByPathOrId(path);
-        if (sig) handleSelectModuleNumber(sig.moduleNumber);
-        else navigate(path);
-      }
-    };
-
     switch (currentAmId) {
       case 'cam':
       case '2.1':
@@ -246,7 +322,7 @@ export default function App() {
         return (
           <Module2_1_CAM
             onNavigateHome={handleNavigateHome}
-            onNavigateModule={handleAmNavigate}
+            onNavigateModule={handleCrossChapterNavigate}
           />
         );
       case 'dsb-sc':
@@ -255,7 +331,7 @@ export default function App() {
         return (
           <Module2_2_DSBSC
             onNavigateHome={handleNavigateHome}
-            onNavigateModule={handleAmNavigate}
+            onNavigateModule={handleCrossChapterNavigate}
           />
         );
       case 'ssb':
@@ -264,7 +340,7 @@ export default function App() {
         return (
           <Module2_3_SSB
             onNavigateHome={handleNavigateHome}
-            onNavigateModule={handleAmNavigate}
+            onNavigateModule={handleCrossChapterNavigate}
           />
         );
       case 'vsb':
@@ -273,7 +349,7 @@ export default function App() {
         return (
           <Module2_4_VSB
             onNavigateHome={handleNavigateHome}
-            onNavigateModule={handleAmNavigate}
+            onNavigateModule={handleCrossChapterNavigate}
           />
         );
       case 'fm':
@@ -282,7 +358,7 @@ export default function App() {
         return (
           <Module2_5_FM
             onNavigateHome={handleNavigateHome}
-            onNavigateModule={handleAmNavigate}
+            onNavigateModule={handleCrossChapterNavigate}
           />
         );
       case 'am-pm':
@@ -292,14 +368,81 @@ export default function App() {
         return (
           <Module2_6_AM_PM
             onNavigateHome={handleNavigateHome}
-            onNavigateModule={handleAmNavigate}
+            onNavigateModule={handleCrossChapterNavigate}
           />
         );
       default:
         return (
           <Module2_1_CAM
             onNavigateHome={handleNavigateHome}
-            onNavigateModule={handleAmNavigate}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+    }
+  };
+
+  // Render the active view for Digital Modulation & Signal Conversion (3.1 to 3.6)
+  const renderActiveDigitalSlot = () => {
+    switch (currentDigitalId) {
+      case 'sampling':
+      case '3.1':
+      case '01':
+        return (
+          <Module3_1_Sampling
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      case 'analog-pulse':
+      case '3.2':
+      case '02':
+        return (
+          <Module3_2_PulseModulation
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      case 'quantization-pcm':
+      case '3.3':
+      case '03':
+        return (
+          <Module3_3_QuantizationPCM
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      case 'line-coding':
+      case '3.4':
+      case '04':
+        return (
+          <Module3_4_LineCoding
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      case 'iq-constellation':
+      case '3.5':
+      case '05':
+        return (
+          <Module3_5_IQConstellation
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      case 'binary-passband':
+      case '3.6':
+      case '06':
+        return (
+          <Module3_6_BinaryPassband
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      default:
+        return (
+          <Module3_1_Sampling
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
           />
         );
     }
@@ -315,14 +458,20 @@ export default function App() {
       <NavigationRail
         currentSection={activeSection}
         activeChapter={activeChapter}
-        isWorkspaceHub={activeSection !== 'module-view' && activeSection !== 'am-view'}
+        isWorkspaceHub={
+          activeSection !== 'module-view' &&
+          activeSection !== 'am-view' &&
+          activeSection !== 'digital-view'
+        }
         currentModuleNumber={currentModuleNumber}
         currentAmId={currentAmId}
+        currentDigitalId={currentDigitalId}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
         onSelectChapter={handleSelectChapter}
         onSelectModule={handleSelectModuleNumber}
         onSelectAmSubTopic={handleSelectAmSubTopic}
+        onSelectDigitalSubTopic={handleSelectDigitalSubTopic}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onNavigateHome={handleNavigateHome}
       />
@@ -330,7 +479,12 @@ export default function App() {
       {/* 2. Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
-          {activeSection === 'am-view' ? (
+          {activeSection === 'digital-view' ? (
+            /* Dedicated Digital Modulation & Signal Conversion Workspace */
+            <div className="animate-in fade-in duration-100">
+              {renderActiveDigitalSlot()}
+            </div>
+          ) : activeSection === 'am-view' ? (
             /* Dedicated Modulation/Demodulation Workspace */
             <div className="animate-in fade-in duration-100">
               {renderActiveAmSlot()}
@@ -357,14 +511,7 @@ export default function App() {
                 modules={MODULES}
                 selectedModuleId={selectedHubModuleId}
                 onSelectModule={(mod: SignalModule) => setSelectedHubModuleId(mod.id)}
-                onOpenWorkspace={(path: string) => {
-                  const m = findModuleByPathOrId(path);
-                  if (m) handleSelectModuleNumber(m.moduleNumber);
-                  else {
-                    const am = findAMModuleByPathOrId(path);
-                    if (am) handleSelectAmSubTopic(am.id);
-                  }
-                }}
+                onOpenWorkspace={handleCrossChapterNavigate}
               />
             </div>
           )}

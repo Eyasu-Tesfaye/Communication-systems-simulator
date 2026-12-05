@@ -150,6 +150,73 @@ export const ModuleGlyph: React.FC<GlyphProps> = ({ id, className = 'w-5 h-5', a
         </svg>
       );
 
+    case 'sampling':
+      // Sampling stems along continuous curve
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M2 15h20" strokeOpacity="0.35" />
+          <path d="M3 15c3-9 6-9 9 0s6 7 9-1" strokeOpacity="0.45" strokeDasharray="2 2" />
+          <path d="M5 15v-5" />
+          <path d="M9 15V8" />
+          <path d="M13 15v3" />
+          <path d="M17 15v4" />
+          <circle cx="5" cy="10" r="1.25" fill={strokeColor} />
+          <circle cx="9" cy="8" r="1.25" fill={strokeColor} />
+          <circle cx="13" cy="18" r="1.25" fill={strokeColor} />
+          <circle cx="17" cy="19" r="1.25" fill={strokeColor} />
+        </svg>
+      );
+
+    case 'analog-pulse':
+      // Variable width/position pulses (PAM / PWM / PPM)
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M2 18h20" strokeOpacity="0.4" />
+          <path d="M3 18V9h3v9h3V6h5v12h3v-7h2v7" strokeWidth="1.75" />
+        </svg>
+      );
+
+    case 'quantization-pcm':
+      // Staircase transfer curve & binary levels
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M3 20V4M3 20h17" strokeOpacity="0.35" />
+          <path d="M4 17h4v-3h4v-4h4V6h4" strokeWidth="2" />
+          <path d="M4 18L20 6" strokeDasharray="2 2" strokeOpacity="0.45" />
+        </svg>
+      );
+
+    case 'line-coding':
+      // Bipolar / Manchester baseband transitions
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M2 12h20" strokeOpacity="0.35" strokeDasharray="2 2" />
+          <path d="M3 6h4v12h5V6h4v6h5" strokeWidth="2" />
+        </svg>
+      );
+
+    case 'iq-constellation':
+      // QPSK / QAM I-Q constellation plane
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M12 3v18M3 12h18" strokeOpacity="0.4" />
+          <circle cx="7.5" cy="7.5" r="1.75" fill={strokeColor} />
+          <circle cx="16.5" cy="7.5" r="1.75" fill={strokeColor} />
+          <circle cx="7.5" cy="16.5" r="1.75" fill={strokeColor} />
+          <circle cx="16.5" cy="16.5" r="1.75" fill={strokeColor} />
+        </svg>
+      );
+
+    case 'binary-passband':
+      // Carrier keying (BASK / BFSK / BPSK)
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M12 4v16" strokeDasharray="2 2" strokeOpacity="0.45" />
+          <path d="M2 12l2-5 2 10 2-10 2 10 2-5" strokeWidth="1.5" />
+          <path d="M12 12l2 5 2-10 2 10 2-10 2 5" strokeWidth="1.5" />
+        </svg>
+      );
+
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
