@@ -29,7 +29,7 @@ import Module5_Correlation from './modules/Module5_Correlation.jsx';
 import Module6_EulerSignals from './modules/Module6_EulerSignals.jsx';
 import Module7_Probability from './modules/Module7_Probability.jsx';
 
-// Modulation/Demodulation Modules (2.1 – 2.6):
+// Modulation/Demodulation Modules (2.1 – 2.7):
 import {
   Module2_1_CAM,
   Module2_2_DSBSC,
@@ -37,6 +37,7 @@ import {
   Module2_4_VSB,
   Module2_5_FM,
   Module2_6_AM_PM,
+  Module2_7_AudioComparison,
 } from './modules/am';
 
 // Digital Modulation & Signal Conversion Modules (3.1 – 3.6):
@@ -115,7 +116,7 @@ export default function App() {
     [navigate]
   );
 
-  // Jump directly to a Modulation/Demodulation sub-topic by id (cam, dsb-sc, ssb, vsb, fm, am-pm)
+  // Jump directly to a Modulation/Demodulation sub-topic by id (cam, dsb-sc, ssb, vsb, fm, am-pm, audio-comparison)
   const handleSelectAmSubTopic = useCallback(
     (subTopicId: string) => {
       const target = AM_MODULES.find((m) => m.id === subTopicId);
@@ -313,7 +314,7 @@ export default function App() {
     }
   };
 
-  // Render the active view for Modulation/Demodulation (2.1 to 2.6)
+  // Render the active view for Modulation/Demodulation (2.1 to 2.7)
   const renderActiveAmSlot = () => {
     switch (currentAmId) {
       case 'cam':
@@ -367,6 +368,15 @@ export default function App() {
       case '06':
         return (
           <Module2_6_AM_PM
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      case 'audio-comparison':
+      case '2.7':
+      case '07':
+        return (
+          <Module2_7_AudioComparison
             onNavigateHome={handleNavigateHome}
             onNavigateModule={handleCrossChapterNavigate}
           />

@@ -403,6 +403,33 @@ export const AM_MODULES: AMSubTopic[] = [
       'Message Waveform & Slope (m(t), fm)',
       '4-Stage Discriminator Recovery'
     ]
+  },
+  {
+    id: 'audio-comparison',
+    code: '07',
+    moduleNumber: '2.7',
+    index: '07',
+    filename: 'Module2_7_AudioComparison.tsx',
+    name: 'Audio Demodulation Comparison',
+    shortName: 'Audio Compare',
+    path: '/am/audio-comparison',
+    legacyPaths: ['/audio-comparison', '/am/2.7', '/2.7', '/module-2.7'],
+    description: 'Side-by-side real-time DSP audio demodulation A/B comparison across CAM, DSB-SC, SSB, VSB, FM, and PM under shared channel noise, carrier offset, and phase error.',
+    tag: '6-Scheme A/B Audio Bench',
+    topics: [
+      'Live Voice, Tone & File Input Conditioning (Baseband 3.2 kHz LPF)',
+      'Shared Channel Impairments: AWGN Noise, Carrier Offset Δf & LO Phase Error Δθ',
+      'Coherent vs. Envelope & Angle Discriminator Recovery Across All 6 Schemes'
+    ],
+    formula: '\\hat{m}_{\\text{DSB}}(t) = m(t)\\cos(2\\pi\\Delta f t + \\Delta\\theta), \\quad \\text{Rank}_{1..6}(\\text{SNR}, \\rho, \\text{NRMSE})',
+    formulaLabel: 'Coherent Attenuation & Objective Audio Quality Ranking',
+    keywords: ['audio', 'comparison', 'demodulation', 'cam', 'dsb-sc', 'ssb', 'vsb', 'fm', 'pm', 'a/b', 'microphone', 'quality', 'rank'],
+    parameterHighlights: [
+      'Mic / File / Voice Baseband Input',
+      'Shared Channel AWGN, Δf & Δθ',
+      '6-Card Horizontal A/B Audio Player',
+      'Objective Audio Quality Rank (#1–#6)'
+    ]
   }
 ];
 

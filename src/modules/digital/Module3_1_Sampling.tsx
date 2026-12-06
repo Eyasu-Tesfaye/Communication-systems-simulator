@@ -852,12 +852,12 @@ export const Module3_1_Sampling: React.FC<DigitalLabProps> = ({
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
-            onClick={() => onNavigateModule('/am/pm')}
+            onClick={() => onNavigateModule('/am/audio-comparison')}
             className="px-3 py-1.5 border border-[#E6E4DD] dark:border-[#2F2C27] hover:bg-[#FAF9F6] dark:hover:bg-[#24221F] text-xs font-medium text-[#585651] dark:text-[#C0BBB0] hover:text-[#1A1917] dark:hover:text-white rounded-md transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
-            title="Previous: PM (2.6)"
+            title="Previous: Audio Compare (2.7)"
           >
             <ArrowLeft className="w-3 h-3" />
-            <span>PM (2.6)</span>
+            <span>Audio Compare (2.7)</span>
           </button>
           <button
             type="button"

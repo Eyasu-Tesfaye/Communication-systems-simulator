@@ -150,6 +150,16 @@ export const ModuleGlyph: React.FC<GlyphProps> = ({ id, className = 'w-5 h-5', a
         </svg>
       );
 
+    case 'audio-comparison':
+      // 6-scheme audio demodulation A/B comparison bars & speaker wave
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M4 14v-4h3l4-4v12l-4-4H4z" />
+          <path d="M15 9.5a4 4 0 0 1 0 5" />
+          <path d="M18 7a7.5 7.5 0 0 1 0 10" strokeOpacity="0.65" />
+        </svg>
+      );
+
     case 'sampling':
       // Sampling stems along continuous curve
       return (

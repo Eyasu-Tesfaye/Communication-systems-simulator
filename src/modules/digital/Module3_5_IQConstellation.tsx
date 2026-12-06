@@ -2779,7 +2779,7 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
                 className="px-2.5 py-1 border border-[#E6E4DD] hover:bg-[#FAF9F6] text-xs font-medium text-[#585651] hover:text-[#1A1917] rounded-md transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap"
               >
                 <ArrowLeft className="w-3 h-3" />
-                <span>Prev: {lastAmModule.moduleNumber} PM</span>
+                <span>Prev: {lastAmModule.moduleNumber} {lastAmModule.shortName}</span>
               </button>
             )}
 

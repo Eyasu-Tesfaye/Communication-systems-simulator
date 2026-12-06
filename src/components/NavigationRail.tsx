@@ -228,7 +228,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                     ? 'bg-[#FBF4F0] text-[#C85A32] border border-[#C85A32]/40 shadow-2xs'
                     : 'text-[#75736E] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
                 }`}
-                title="Modulation/Demodulation (2.1–2.6)"
+                title="Modulation/Demodulation (2.1–2.7)"
                 aria-label="Modulation/Demodulation"
               >
                 <Radio className="w-4 h-4" />
@@ -446,7 +446,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
               })}
 
             {/* ============================================================== */}
-            {/* SECTION 2: Modulation/Demodulation (01–06 / 2.1–2.6)          */}
+            {/* SECTION 2: Modulation/Demodulation (01–07 / 2.1–2.7)          */}
             {/* ============================================================== */}
             {!isCollapsed && (
               <button
@@ -473,12 +473,12 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                   </span>
                 </div>
                 <span className="text-[9px] font-mono text-[#A8A69E] shrink-0 ml-1">
-                  01–06
+                  01–07
                 </span>
               </button>
             )}
 
-            {/* Modulation/Demodulation Sub-topics List with Module Numbers (01 to 06) */}
+            {/* Modulation/Demodulation Sub-topics List with Module Numbers (01 to 07) */}
             {isAmOpen &&
               AM_MODULES.map((sub) => {
                 const isActive =
@@ -899,7 +899,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                   {activeChapter === 'signals'
                     ? 'Signals & Processes (01–07)'
                     : activeChapter === 'am'
-                    ? 'Modulation/Demodulation (01–06)'
+                    ? 'Modulation/Demodulation (01–07)'
                     : 'Digital Modulation (01–06)'}
                 </div>
 

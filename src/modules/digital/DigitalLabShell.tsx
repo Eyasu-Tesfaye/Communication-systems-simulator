@@ -177,7 +177,7 @@ export const DigitalLabShell: React.FC<DigitalLabShellProps> = ({
                 title={`Previous chapter: ${lastAmModule.name}`}
               >
                 <ArrowLeft className="w-3 h-3" />
-                <span>Prev: {lastAmModule.moduleNumber} PM</span>
+                <span>Prev: {lastAmModule.moduleNumber} {lastAmModule.shortName}</span>
               </button>
             )}
 
