@@ -1,5 +1,5 @@
 /**
- * Digital Modulation and Signal Conversion Modules: 3.1 to 3.6
+ * Digital Modulation and Signal Conversion Modules: 3.1 to 3.8
  */
 
 import { Module3_1_Sampling } from './Module3_1_Sampling';
@@ -8,6 +8,8 @@ import { Module3_3_QuantizationPCM } from './Module3_3_QuantizationPCM';
 import { Module3_4_LineCoding } from './Module3_4_LineCoding';
 import { Module3_5_IQConstellation } from './Module3_5_IQConstellation';
 import { Module3_6_BinaryPassband } from './Module3_6_BinaryPassband';
+import { Module3_7_MaryPassband } from './Module3_7_MaryPassband';
+import { Module3_8_QpskQam } from './Module3_8_QpskQam';
 
 export {
   Module3_1_Sampling,
@@ -16,6 +18,8 @@ export {
   Module3_4_LineCoding,
   Module3_5_IQConstellation,
   Module3_6_BinaryPassband,
+  Module3_7_MaryPassband,
+  Module3_8_QpskQam,
 };
 
 export const DIGITAL_MODULE_COMPONENTS = {
@@ -37,4 +41,10 @@ export const DIGITAL_MODULE_COMPONENTS = {
   'binary-passband': Module3_6_BinaryPassband,
   '3.6': Module3_6_BinaryPassband,
   '06': Module3_6_BinaryPassband,
+  'm-ary-passband': Module3_7_MaryPassband,
+  '3.7': Module3_7_MaryPassband,
+  '07': Module3_7_MaryPassband,
+  'qpsk-qam': Module3_8_QpskQam,
+  '3.8': Module3_8_QpskQam,
+  '08': Module3_8_QpskQam,
 };

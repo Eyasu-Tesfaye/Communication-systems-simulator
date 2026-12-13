@@ -1,0 +1,1576 @@
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  Shuffle,
+  RefreshCw,
+  Play,
+  Pause,
+  Grid,
+  Minimize2,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+} from 'lucide-react';
+import { DIGITAL_MODULES } from '../../data/modules';
+import { DigitalLabShell } from './DigitalLabShell';
+import {
+  DigitalLabProps,
+  MaryScheme,
+  MaryOrder,
+  MaryPassbandParams,
+  DEFAULT_MARY_PASSBAND_PARAMS,
+  sanitizeBitString,
+} from './types';
+import { clampMaryOrder, runMarySimulation } from './maryPassbandEngine';
+import { PlaybackState } from '../../components/SimulationToolbar';
+import { DraggableFullscreenControls } from '../../components/DraggableFullscreenControls';
+import { useTheme, getCanvasTheme, CanvasThemePalette } from '../../context/ThemeContext';
+
+type SpectrumDisplayMode = 'db' | 'linear';
+
+interface LabCanvasCardProps {
+  title: string;
+  subtitle?: string;
+  rightMeta?: React.ReactNode;
+  heightClass: string;
+  ariaLabel: string;
+  deps: unknown[];
+  isGridVisible: boolean;
+  registerLivePainter?: (fn: () => void) => () => void;
+  onRender: (
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    palette: CanvasThemePalette,
+    isDark: boolean,
+    hoverPos: { x: number; y: number } | null
+  ) => void;
+  footer?: React.ReactNode;
+}
+
+const LabCanvasCard: React.FC<LabCanvasCardProps> = ({
+  title,
+  subtitle,
+  rightMeta,
+  heightClass,
+  ariaLabel,
+  deps,
+  isGridVisible,
+  registerLivePainter,
+  onRender,
+  footer,
+}) => {
+  const { isDark } = useTheme();
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderRef = useRef(onRender);
+  renderRef.current = onRender;
+  const hoverPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const paint = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width === 0 || height === 0) return;
+
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const palette = getCanvasTheme(isDark);
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, height);
+
+    if (isGridVisible) {
+      ctx.strokeStyle = palette.gridMinor;
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 8; i++) {
+        const x = (i / 8) * width;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+      }
+      for (let j = 1; j < 6; j++) {
+        const y = (j / 6) * height;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+    }
+
+    renderRef.current(ctx, width, height, palette, isDark, hoverPosRef.current);
+    ctx.restore();
+  }, [isDark, isGridVisible]);
+
+  useEffect(() => {
+    paint();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paint, ...deps]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const obs = new ResizeObserver(() => paint());
+    obs.observe(canvas);
+    return () => obs.disconnect();
+  }, [paint]);
+
+  useEffect(() => {
+    if (!registerLivePainter) return;
+    return registerLivePainter(paint);
+  }, [registerLivePainter, paint]);
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    hoverPosRef.current = {
+      x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
+      y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
+    };
+    paint();
+  };
+
+  const handlePointerLeave = () => {
+    if (hoverPosRef.current !== null) {
+      hoverPosRef.current = null;
+      paint();
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-lg border border-[#E6E4DD] p-3 shadow-xs flex flex-col gap-2 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD]">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-[#1A1917] truncate">
+            {title}
+          </h2>
+          {subtitle && (
+            <span className="text-[11px] font-mono text-[#75736E] truncate hidden sm:inline">
+              {subtitle}
+            </span>
+          )}
+        </div>
+        {rightMeta && (
+          <div className="text-[11px] font-mono text-[#585651] tabular-nums shrink-0">
+            {rightMeta}
+          </div>
+        )}
+      </div>
+
+      <div
+        className={`relative w-full ${heightClass} bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden`}
+      >
+        <canvas
+          ref={canvasRef}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          className="absolute inset-0 w-full h-full block cursor-crosshair touch-none"
+          aria-label={ariaLabel}
+        />
+      </div>
+
+      {footer && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono text-[#75736E]">
+          {footer}
+        </div>
+      )}
+    </div>
+  );
+};
+
+function formatSciProb(p: number): string {
+  if (p <= 1e-9) return '< 1e-9';
+  if (p < 1e-3) return p.toExponential(2);
+  return `${(p * 100).toFixed(2)}%`;
+}
+
+export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
+  onNavigateHome,
+  onNavigateModule,
+}) => {
+  const subTopic = DIGITAL_MODULES[6];
+  const [params, setParams] = useState<MaryPassbandParams>(DEFAULT_MARY_PASSBAND_PARAMS);
+  const [bitDraft, setBitDraft] = useState<string>(DEFAULT_MARY_PASSBAND_PARAMS.bitSequence);
+  const [spectrumMode, setSpectrumMode] = useState<SpectrumDisplayMode>('db');
+  const [playbackState, setPlaybackState] = useState<PlaybackState>('paused');
+  const [speed, setSpeed] = useState<string>('1×');
+  const [isGridVisible, setIsGridVisible] = useState<boolean>(true);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFsExtraOpen, setIsFsExtraOpen] = useState<boolean>(false);
+  const [fsActivePanel, setFsActivePanel] = useState<'waveforms' | 'spectrum' | 'constellation'>('waveforms');
+
+  const animOffsetRef = useRef<number>(0);
+  const paintersRef = useRef<Set<() => void>>(new Set());
+  const registerLivePainter = useCallback((fn: () => void) => {
+    paintersRef.current.add(fn);
+    return () => {
+      paintersRef.current.delete(fn);
+    };
+  }, []);
+
+  // Optional continuous symbol scroll animation in Play mode
+  useEffect(() => {
+    if (playbackState !== 'playing') return;
+    const speedFactor = parseFloat(speed) || 1;
+    let rafId = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      animOffsetRef.current = (animOffsetRef.current + dt * speedFactor * 0.65) % 1;
+      paintersRef.current.forEach((fn) => fn());
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [playbackState, speed]);
+
+  const sim = useMemo(() => runMarySimulation(params), [params]);
+
+  const availableOrders: MaryOrder[] =
+    params.scheme === 'M-PSK' ? [2, 4, 8, 16] : [2, 4, 8];
+
+  const handleSchemeChange = (scheme: MaryScheme) => {
+    setParams((prev) => ({
+      ...prev,
+      scheme,
+      orderM: clampMaryOrder(scheme, prev.orderM),
+    }));
+  };
+
+  const handleBitstreamCommit = (raw: string) => {
+    const clean = sanitizeBitString(raw, DEFAULT_MARY_PASSBAND_PARAMS.bitSequence, 18);
+    setBitDraft(clean);
+    setParams((prev) => ({ ...prev, bitSequence: clean }));
+  };
+
+  const handleRandomBits = () => {
+    const m = Math.round(Math.log2(sim.orderM));
+    const len = Math.max(8, Math.min(16, m * 4));
+    const rand = Array.from({ length: len }, () => (Math.random() < 0.5 ? '0' : '1')).join('');
+    setBitDraft(rand);
+    setParams((prev) => ({ ...prev, bitSequence: rand }));
+  };
+
+  const handleResetParameters = () => {
+    setParams(DEFAULT_MARY_PASSBAND_PARAMS);
+    setBitDraft(DEFAULT_MARY_PASSBAND_PARAMS.bitSequence);
+    setPlaybackState('paused');
+    animOffsetRef.current = 0;
+  };
+
+  const statusTone: 'nominal' | 'warning' | 'alert' =
+    sim.theoreticalSer > 0.1 ? 'alert' : sim.theoreticalSer > 0.01 ? 'warning' : 'nominal';
+  const statusLabel =
+    statusTone === 'alert'
+      ? `High Symbol Error (${formatSciProb(sim.theoreticalSer)})`
+      : statusTone === 'warning'
+      ? `Moderate Noise Margin (${sim.orderM}-ary)`
+      : `Clean ${sim.orderM}-${params.scheme.slice(2)} Separation`;
+
+  // ==========================================================================
+  // Canvas Renderers (Dual-Theme Aware)
+  // ==========================================================================
+  const renderWaveforms = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      palette: CanvasThemePalette,
+      _isDark: boolean,
+      hoverPos: { x: number; y: number } | null
+    ) => {
+      const padL = 46;
+      const padR = 14;
+      const padT = 26;
+      const padB = 22;
+      const plotW = Math.max(40, width - padL - padR);
+      const midSplit = padT + (height - padT - padB) * 0.44;
+      const topH = Math.max(36, midSplit - padT - 10);
+      const botTop = midSplit + 12;
+      const botH = Math.max(42, height - padB - botTop);
+
+      const n = sim.tSec.length;
+      const totalTime = sim.tSec[n - 1] || 1;
+      const shiftFrac = playbackState === 'playing' ? animOffsetRef.current : 0;
+
+      // Symbol boundaries & grouped bit labels
+      for (const grp of sim.groupedSymbols) {
+        const x0 = padL + (grp.tStart / totalTime) * plotW;
+        const x1 = padL + (grp.tEnd / totalTime) * plotW;
+        ctx.strokeStyle = palette.gridMajor;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x0, padT);
+        ctx.lineTo(x0, height - padB);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const xMid = (x0 + x1) / 2;
+        ctx.fillStyle = palette.ink;
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(grp.bits, xMid, 14);
+      }
+
+      // Lane headers
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '600 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      const topLaneLabel =
+        sim.scheme === 'M-ASK'
+          ? 'Baseband x_BB(t) = Σ a_k g(t−kTs)'
+          : sim.scheme === 'M-FSK'
+          ? 'Instantaneous Tone Offset f_i − f_c (Hz)'
+          : 'Quadrature Baseband I(t) & Q(t)';
+      ctx.fillText(topLaneLabel, padL + 4, padT + 10);
+      ctx.fillText(`Passband s(t) (${sim.orderM}-${sim.scheme.slice(2)})`, padL + 4, botTop + 10);
+
+      // Compute scaling for top lane
+      let topMin = -1.2;
+      let topMax = 1.2;
+      if (sim.scheme === 'M-ASK') {
+        topMin = -0.35;
+        topMax = Math.max(1.35, sim.orderM - 0.4);
+      } else if (sim.scheme === 'M-FSK') {
+        const span = Math.max(1.2, (sim.orderM - 1) * params.fskToneHalfStepHz * 1.25);
+        topMin = -span;
+        topMax = span;
+      }
+
+      const mapTopY = (v: number) =>
+        padT + topH - ((v - topMin) / (topMax - topMin)) * topH;
+
+      // Zero axis for top lane
+      const zeroTopY = mapTopY(0);
+      ctx.strokeStyle = palette.axisMuted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, zeroTopY);
+      ctx.lineTo(padL + plotW, zeroTopY);
+      ctx.stroke();
+
+      // Draw Top Trace
+      ctx.strokeStyle = palette.blue;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const idx = (i + Math.floor(shiftFrac * n)) % n;
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = mapTopY(sim.basebandI[idx]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      if (sim.scheme === 'M-PSK') {
+        ctx.strokeStyle = palette.emerald;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const idx = (i + Math.floor(shiftFrac * n)) % n;
+          const x = padL + (i / (n - 1)) * plotW;
+          const y = mapTopY(sim.basebandQ[idx]);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Compute scaling for bottom passband lane
+      let peakS = 1.1;
+      for (let i = 0; i < n; i++) {
+        const av = Math.abs(sim.passbandWave[i]);
+        if (av > peakS) peakS = av;
+      }
+      peakS *= 1.15;
+      const mapBotY = (v: number) =>
+        botTop + botH * 0.5 - (v / peakS) * (botH * 0.45);
+
+      ctx.strokeStyle = palette.axisMuted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, botTop + botH * 0.5);
+      ctx.lineTo(padL + plotW, botTop + botH * 0.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = palette.terracotta;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const idx = (i + Math.floor(shiftFrac * n)) % n;
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = mapBotY(sim.passbandWave[idx]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Hover readout
+      if (hoverPos && hoverPos.x >= padL && hoverPos.x <= padL + plotW) {
+        const normX = (hoverPos.x - padL) / plotW;
+        const idx = Math.min(n - 1, Math.max(0, Math.round(normX * (n - 1))));
+        const effIdx = (idx + Math.floor(shiftFrac * n)) % n;
+        ctx.strokeStyle = palette.inkMuted;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(hoverPos.x, padT);
+        ctx.lineTo(hoverPos.x, height - padB);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const tMs = sim.tSec[idx] * 1000;
+        const label = `t=${tMs.toFixed(0)}ms · s(t)=${sim.passbandWave[effIdx].toFixed(2)}`;
+        ctx.fillStyle = palette.surface;
+        ctx.strokeStyle = palette.gridMajor;
+        const tw = ctx.measureText(label).width + 12;
+        const bx = Math.min(width - tw - 6, Math.max(padL, hoverPos.x + 8));
+        ctx.fillRect(bx, botTop + 2, tw, 18);
+        ctx.strokeRect(bx, botTop + 2, tw, 18);
+        ctx.fillStyle = palette.ink;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(label, bx + 6, botTop + 14);
+      }
+
+      // Y axis labels
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(topMax.toFixed(1), padL - 5, padT + 10);
+      ctx.fillText(topMin.toFixed(1), padL - 5, padT + topH);
+      ctx.fillText(`+${peakS.toFixed(1)}`, padL - 5, botTop + 10);
+      ctx.fillText(`-${peakS.toFixed(1)}`, padL - 5, botTop + botH);
+
+      // X axis time ticks
+      ctx.textAlign = 'center';
+      ctx.fillText('0 s', padL, height - 6);
+      ctx.fillText(`${(totalTime / 2).toFixed(2)} s`, padL + plotW / 2, height - 6);
+      ctx.fillText(`${totalTime.toFixed(2)} s`, padL + plotW, height - 6);
+    },
+    [sim, params.fskToneHalfStepHz, playbackState]
+  );
+
+  const renderSpectrum = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      palette: CanvasThemePalette,
+      _isDark: boolean,
+      hoverPos: { x: number; y: number } | null
+    ) => {
+      const padL = 44;
+      const padR = 16;
+      const padT = 18;
+      const padB = 24;
+      const plotW = Math.max(40, width - padL - padR);
+      const plotH = Math.max(40, height - padT - padB);
+
+      const spec = sim.spectrum;
+      if (spec.length < 2) return;
+      const fMax = spec[spec.length - 1].freqHz || 30;
+      const mapX = (f: number) => padL + (f / fMax) * plotW;
+      const mapY = (pt: (typeof spec)[number]) =>
+        spectrumMode === 'db'
+          ? padT + ((-pt.db) / 60) * plotH
+          : padT + (1 - pt.magnitude) * plotH;
+
+      // Occupied bandwidth shaded zone around f_c
+      const fLow = Math.max(0, sim.carrierFreqHz - sim.bandwidthHz / 2);
+      const fHigh = Math.min(fMax, sim.carrierFreqHz + sim.bandwidthHz / 2);
+      ctx.fillStyle = palette.terracottaSoft;
+      ctx.fillRect(mapX(fLow), padT, Math.max(2, mapX(fHigh) - mapX(fLow)), plotH);
+
+      // For M-FSK, draw vertical tone lines at f_i
+      if (sim.scheme === 'M-FSK') {
+        ctx.strokeStyle = palette.blue;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        for (const c of sim.constellation) {
+          if (c.freqHz <= fMax) {
+            const tx = mapX(c.freqHz);
+            ctx.beginPath();
+            ctx.moveTo(tx, padT);
+            ctx.lineTo(tx, padT + plotH);
+            ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+      }
+
+      // Spectrum curve
+      ctx.strokeStyle = palette.terracotta;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (let i = 0; i < spec.length; i++) {
+        const x = mapX(spec[i].freqHz);
+        const y = mapY(spec[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Bandwidth callout bracket at top
+      const xL = mapX(fLow);
+      const xR = mapX(fHigh);
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(xL, padT + 7);
+      ctx.lineTo(xR, padT + 7);
+      ctx.moveTo(xL, padT + 3);
+      ctx.lineTo(xL, padT + 11);
+      ctx.moveTo(xR, padT + 3);
+      ctx.lineTo(xR, padT + 11);
+      ctx.stroke();
+
+      ctx.fillStyle = palette.ink;
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`B = ${sim.bandwidthHz.toFixed(2)} Hz`, (xL + xR) / 2, padT + 20);
+
+      // Axes & Ticks
+      ctx.strokeStyle = palette.axis;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, padT);
+      ctx.lineTo(padL, padT + plotH);
+      ctx.lineTo(padL + plotW, padT + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(spectrumMode === 'db' ? '0 dB' : '1.0', padL - 5, padT + 9);
+      ctx.fillText(spectrumMode === 'db' ? '-30' : '0.5', padL - 5, padT + plotH / 2 + 3);
+      ctx.fillText(spectrumMode === 'db' ? '-60' : '0.0', padL - 5, padT + plotH);
+
+      ctx.textAlign = 'center';
+      ctx.fillText('0 Hz', padL, height - 6);
+      ctx.fillText(`fc=${sim.carrierFreqHz}Hz`, mapX(sim.carrierFreqHz), height - 6);
+      ctx.fillText(`${fMax.toFixed(0)} Hz`, padL + plotW, height - 6);
+
+      if (hoverPos && hoverPos.x >= padL && hoverPos.x <= padL + plotW) {
+        const hoverF = ((hoverPos.x - padL) / plotW) * fMax;
+        ctx.strokeStyle = palette.axisMuted;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(hoverPos.x, padT);
+        ctx.lineTo(hoverPos.x, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = palette.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText(`f=${hoverF.toFixed(1)} Hz`, Math.min(width - 78, hoverPos.x + 5), padT + 32);
+      }
+    },
+    [sim, spectrumMode]
+  );
+
+  const renderConstellation = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      palette: CanvasThemePalette,
+      _isDark: boolean,
+      hoverPos: { x: number; y: number } | null
+    ) => {
+      if (sim.scheme === 'M-ASK') {
+        const padL = 28;
+        const padR = 24;
+        const padT = 32;
+        const padB = 34;
+        const plotW = width - padL - padR;
+        const plotH = height - padT - padB;
+        const minA = -0.7;
+        const maxA = sim.orderM - 0.3;
+        const mapX = (a: number) => padL + ((a - minA) / (maxA - minA)) * plotW;
+        const cy = padT + plotH * 0.56;
+
+        // Horizontal 1D axis
+        ctx.strokeStyle = palette.axis;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(padL, cy);
+        ctx.lineTo(padL + plotW, cy);
+        ctx.stroke();
+
+        // Decision thresholds
+        ctx.strokeStyle = palette.amber;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        for (const thr of sim.askThresholds) {
+          const tx = mapX(thr);
+          ctx.beginPath();
+          ctx.moveTo(tx, padT + 14);
+          ctx.lineTo(tx, padT + plotH - 8);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // Noisy scatter points around 1D axis
+        for (const s of sim.noisyScatter) {
+          const sx = mapX(s.iVal);
+          const sy = cy + s.qVal * (plotH * 0.36);
+          if (sx < padL - 6 || sx > padL + plotW + 6) continue;
+          ctx.fillStyle = s.isError ? palette.red : palette.emerald;
+          ctx.globalAlpha = s.isError ? 0.85 : 0.45;
+          ctx.beginPath();
+          ctx.arc(sx, sy, s.isError ? 3.2 : 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Ideal amplitude states {0, A, 2A, ...}
+        for (const c of sim.constellation) {
+          const cx = mapX(c.iCoord);
+          ctx.fillStyle = palette.terracotta;
+          ctx.strokeStyle = palette.halo;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = palette.ink;
+          ctx.font = 'bold 11px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(c.bits, cx, cy - 16);
+          ctx.fillStyle = palette.inkMuted;
+          ctx.font = '10px "JetBrains Mono", monospace';
+          ctx.fillText(c.levelOrIndex === 0 ? '0' : `${c.levelOrIndex}A`, cx, cy + 20);
+        }
+
+        // Top summary note
+        ctx.fillStyle = palette.ink;
+        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `1D Unipolar Levels {0..${sim.orderM - 1}A} · E[a_k²] = ${sim.avgAmplitudeEnergy.toFixed(
+            2
+          )}·A²`,
+          padL,
+          18
+        );
+        ctx.fillStyle = palette.amber;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.fillText('Dashed vertical lines = ML thresholds (i+0.5)A', padL, height - 10);
+        return;
+      }
+
+      if (sim.scheme === 'M-FSK') {
+        // Orthogonal Frequency-Tone Constellation & Matched-Filter Energy View
+        const padL = 44;
+        const padR = 18;
+        const padT = 30;
+        const padB = 34;
+        const plotW = width - padL - padR;
+        const plotH = height - padT - padB;
+        const barSlot = plotW / sim.orderM;
+        const baseLineY = padT + plotH;
+
+        // Mean noisy matched-filter correlator response when sending symbol #0..M-1
+        const recentSample = sim.noisyScatter[sim.noisyScatter.length - 1];
+        const binVals = recentSample?.toneBinEnergies ?? [];
+
+        ctx.strokeStyle = palette.axis;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(padL, padT);
+        ctx.lineTo(padL, baseLineY);
+        ctx.lineTo(padL + plotW, baseLineY);
+        ctx.stroke();
+
+        const mapCorrY = (v: number) =>
+          baseLineY - Math.max(0, Math.min(1.3, (v + 0.15) / 1.4)) * plotH;
+
+        for (let i = 0; i < sim.constellation.length; i++) {
+          const c = sim.constellation[i];
+          const cx = padL + (i + 0.5) * barSlot;
+          const bw = Math.min(40, barSlot * 0.54);
+          const corrVal = binVals[i] ?? (i === 0 ? 1 : 0);
+          const topY = mapCorrY(corrVal);
+          const isWinner = recentSample?.detectedIndex === i;
+
+          ctx.fillStyle = isWinner
+            ? recentSample?.isError
+              ? palette.red
+              : palette.terracotta
+            : palette.slateBlue;
+          ctx.globalAlpha = isWinner ? 0.85 : 0.38;
+          ctx.fillRect(cx - bw / 2, topY, bw, baseLineY - topY);
+          ctx.globalAlpha = 1;
+
+          // Ideal orthogonal unit tone marker
+          const unitY = mapCorrY(1.0);
+          ctx.strokeStyle = palette.ink;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(cx - bw * 0.55, unitY);
+          ctx.lineTo(cx + bw * 0.55, unitY);
+          ctx.stroke();
+
+          ctx.fillStyle = palette.ink;
+          ctx.font = 'bold 10.5px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(c.bits, cx, baseLineY + 13);
+          ctx.fillStyle = palette.inkMuted;
+          ctx.font = '9.5px "JetBrains Mono", monospace';
+          ctx.fillText(`${c.freqHz.toFixed(1)}Hz`, cx, baseLineY + 25);
+        }
+
+        ctx.fillStyle = palette.ink;
+        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `${sim.orderM}-Tone Orthogonal Correlator Bank · 2Δf = ${sim.toneSpacingHz.toFixed(1)} Hz`,
+          padL,
+          18
+        );
+        ctx.fillStyle = palette.inkMuted;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText('1.0', padL - 5, mapCorrY(1.0) + 3);
+        return;
+      }
+
+      // M-PSK 2D Unit-Circle Constellation
+      const cx = width / 2;
+      const cy = height / 2 + 4;
+      const radiusPx = Math.min(width, height) * 0.34;
+
+      // Axes
+      ctx.strokeStyle = palette.axisMuted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - radiusPx * 1.32, cy);
+      ctx.lineTo(cx + radiusPx * 1.32, cy);
+      ctx.moveTo(cx, cy - radiusPx * 1.32);
+      ctx.lineTo(cx, cy + radiusPx * 1.32);
+      ctx.stroke();
+
+      // Unit Circle
+      ctx.strokeStyle = palette.gridMajor;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Angular Decision Wedges (bisectors between points)
+      const theta0 = (params.pskPhaseOffsetDeg * Math.PI) / 180;
+      ctx.strokeStyle = palette.amber;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 4]);
+      for (let i = 0; i < sim.orderM; i++) {
+        const boundaryAngle = theta0 + ((2 * i + 1) * Math.PI) / sim.orderM;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(
+          cx + Math.cos(boundaryAngle) * radiusPx * 1.26,
+          cy - Math.sin(boundaryAngle) * radiusPx * 1.26
+        );
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Highlight d_min chord between symbol 0 and symbol 1
+      if (sim.constellation.length >= 2) {
+        const p0 = sim.constellation[0];
+        const p1 = sim.constellation[1];
+        const x0 = cx + p0.iCoord * radiusPx;
+        const y0 = cy - p0.qCoord * radiusPx;
+        const x1 = cx + p1.iCoord * radiusPx;
+        const y1 = cy - p1.qCoord * radiusPx;
+        ctx.strokeStyle = palette.blue;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        ctx.fillStyle = palette.blue;
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(`d_min=${sim.dMin.toFixed(3)}`, (x0 + x1) / 2 + 6, (y0 + y1) / 2 - 4);
+      }
+
+      // Noisy received scatter points y_k = a_k + n_k
+      for (const s of sim.noisyScatter) {
+        const sx = cx + s.iVal * radiusPx;
+        const sy = cy - s.qVal * radiusPx;
+        if (sx < 8 || sx > width - 8 || sy < 8 || sy > height - 8) continue;
+        ctx.fillStyle = s.isError ? palette.red : palette.emerald;
+        ctx.globalAlpha = s.isError ? 0.85 : 0.42;
+        ctx.beginPath();
+        ctx.arc(sx, sy, s.isError ? 3.1 : 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Ideal constellation points & bit labels
+      let hoveredPoint = sim.constellation[0];
+      let minHoverDist = Infinity;
+      for (const pt of sim.constellation) {
+        const px = cx + pt.iCoord * radiusPx;
+        const py = cy - pt.qCoord * radiusPx;
+
+        if (hoverPos) {
+          const hd = Math.hypot(hoverPos.x - px, hoverPos.y - py);
+          if (hd < minHoverDist) {
+            minHoverDist = hd;
+            hoveredPoint = pt;
+          }
+        }
+
+        ctx.fillStyle = palette.terracotta;
+        ctx.strokeStyle = palette.halo;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, sim.orderM === 16 ? 4.8 : 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Radial outward label
+        const lx = cx + pt.iCoord * (radiusPx + 18);
+        const ly = cy - pt.qCoord * (radiusPx + 18);
+        ctx.fillStyle = palette.ink;
+        ctx.font = sim.orderM === 16 ? 'bold 9px "JetBrains Mono", monospace' : 'bold 10.5px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(pt.bits, lx, ly + 3);
+      }
+
+      // Top metadata
+      ctx.fillStyle = palette.ink;
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        `${sim.orderM}-PSK Unit Circle · Δθ = ${(360 / sim.orderM).toFixed(1)}°`,
+        12,
+        18
+      );
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('Q', cx - 6, 18);
+      ctx.fillText('I', width - 10, cy - 6);
+
+      if (hoverPos && minHoverDist < 42 && hoveredPoint) {
+        const deg = ((hoveredPoint.phaseRad * 180) / Math.PI) % 360;
+        ctx.fillStyle = palette.ink;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `Sym "${hoveredPoint.bits}" · θ=${deg.toFixed(1)}° · (${hoveredPoint.iCoord.toFixed(
+            2
+          )}, ${hoveredPoint.qCoord.toFixed(2)})`,
+          12,
+          height - 10
+        );
+      }
+    },
+    [sim, params.pskPhaseOffsetDeg]
+  );
+
+  // ==========================================================================
+  // Left Control Sidebar
+  // ==========================================================================
+  const controlSidebar = (
+    <div className="space-y-3 text-xs">
+      {/* Scheme Switcher */}
+      <div>
+        <div className="text-[10.5px] font-mono uppercase tracking-wider text-[#75736E] font-semibold mb-1.5">
+          Modulation Family
+        </div>
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#FAF9F6] border border-[#E6E4DD]">
+          {(['M-ASK', 'M-FSK', 'M-PSK'] as MaryScheme[]).map((sch) => (
+            <button
+              key={sch}
+              type="button"
+              onClick={() => handleSchemeChange(sch)}
+              className={`py-1.5 px-1 rounded text-[11px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                params.scheme === sch
+                  ? 'bg-white text-[#C85A32] border border-[#C85A32]/40 shadow-2xs'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+            >
+              {sch}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Order M Selector */}
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <span className="text-[10.5px] font-mono uppercase tracking-wider text-[#75736E] font-semibold">
+            Modulation Order M
+          </span>
+          <span className="font-mono font-bold text-[#C85A32] tabular-nums">
+            m = {sim.bitsPerSymbol} bits/sym
+          </span>
+        </div>
+        <div
+          className={`grid gap-1 ${
+            availableOrders.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
+          {availableOrders.map((ord) => (
+            <button
+              key={ord}
+              type="button"
+              onClick={() => setParams((p) => ({ ...p, orderM: ord }))}
+              className={`py-1.5 rounded border text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                sim.orderM === ord
+                  ? 'bg-[#FBF4F0] border-[#C85A32] text-[#C85A32]'
+                  : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+              }`}
+            >
+              M={ord}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Bitstream Input + Grouped Symbol Preview */}
+      <div className="pt-2 border-t border-[#E6E4DD] space-y-1.5">
+        <div className="flex items-center justify-between">
+          <label
+            htmlFor="mary-bitstream-input"
+            className="text-[10.5px] font-mono uppercase tracking-wider text-[#75736E] font-semibold"
+          >
+            Bit Stream ({sim.rawBitCount}b)
+          </label>
+          <button
+            type="button"
+            onClick={handleRandomBits}
+            className="inline-flex items-center gap-1 text-[10.5px] font-mono text-[#C85A32] hover:underline cursor-pointer"
+          >
+            <Shuffle className="w-3 h-3" />
+            <span>Random</span>
+          </button>
+        </div>
+        <input
+          id="mary-bitstream-input"
+          type="text"
+          value={bitDraft}
+          onChange={(e) => {
+            const raw = e.target.value.replace(/[^01]/g, '').slice(0, 18);
+            setBitDraft(raw);
+            if (raw.length > 0) {
+              setParams((p) => ({ ...p, bitSequence: raw }));
+            }
+          }}
+          onBlur={() => handleBitstreamCommit(bitDraft)}
+          placeholder="101100111000"
+          className="w-full px-2.5 py-1.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] font-mono text-xs text-[#1A1917] tracking-widest focus:outline-none focus:border-[#C85A32]"
+        />
+        <div className="text-[10px] font-mono text-[#585651] leading-relaxed break-all">
+          Grouped ({sim.bitsPerSymbol}b):{' '}
+          <span className="font-semibold text-[#1A1917]">
+            {sim.groupedSymbols.map((g) => g.bits).join(' · ')}
+          </span>
+        </div>
+      </div>
+
+      {/* Primary Numeric Sliders */}
+      <div className="pt-2 border-t border-[#E6E4DD] space-y-2.5">
+        <label className="block space-y-1">
+          <div className="flex justify-between font-mono text-[11px]">
+            <span className="text-[#585651]">Symbol Rate R_s</span>
+            <span className="font-bold text-[#1A1917] tabular-nums">
+              {params.symbolRateHz.toFixed(1)} sym/s
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.5}
+            max={4.0}
+            step={0.5}
+            value={params.symbolRateHz}
+            onChange={(e) =>
+              setParams((p) => ({ ...p, symbolRateHz: parseFloat(e.target.value) }))
+            }
+            className="w-full accent-[#C85A32] cursor-pointer"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <div className="flex justify-between font-mono text-[11px]">
+            <span className="text-[#585651]">Carrier Freq f_c</span>
+            <span className="font-bold text-[#1A1917] tabular-nums">
+              {params.carrierFreqHz.toFixed(0)} Hz
+            </span>
+          </div>
+          <input
+            type="range"
+            min={6}
+            max={24}
+            step={1}
+            value={params.carrierFreqHz}
+            onChange={(e) =>
+              setParams((p) => ({ ...p, carrierFreqHz: parseFloat(e.target.value) }))
+            }
+            className="w-full accent-[#C85A32] cursor-pointer"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <div className="flex justify-between font-mono text-[11px]">
+            <span className="text-[#585651]">Pulse Roll-Off α</span>
+            <span className="font-bold text-[#1A1917] tabular-nums">
+              {params.rollOffAlpha.toFixed(2)}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.05}
+            max={1.0}
+            step={0.05}
+            value={params.rollOffAlpha}
+            onChange={(e) =>
+              setParams((p) => ({ ...p, rollOffAlpha: parseFloat(e.target.value) }))
+            }
+            className="w-full accent-[#2563EB] cursor-pointer"
+          />
+        </label>
+
+        {params.scheme === 'M-FSK' && (
+          <label className="block space-y-1">
+            <div className="flex justify-between font-mono text-[11px]">
+              <span className="text-[#585651]">Tone Half-Step Δf</span>
+              <span className="font-bold text-[#2563EB] tabular-nums">
+                {params.fskToneHalfStepHz.toFixed(2)} Hz (2Δf={sim.toneSpacingHz.toFixed(1)})
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.5}
+              max={3.0}
+              step={0.25}
+              value={params.fskToneHalfStepHz}
+              onChange={(e) =>
+                setParams((p) => ({ ...p, fskToneHalfStepHz: parseFloat(e.target.value) }))
+              }
+              className="w-full accent-[#2563EB] cursor-pointer"
+            />
+          </label>
+        )}
+
+        {params.scheme === 'M-PSK' && (
+          <label className="block space-y-1">
+            <div className="flex justify-between font-mono text-[11px]">
+              <span className="text-[#585651]">Reference Phase θ₀</span>
+              <span className="font-bold text-[#1A1917] tabular-nums">
+                {params.pskPhaseOffsetDeg}°
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={45}
+              step={15}
+              value={params.pskPhaseOffsetDeg}
+              onChange={(e) =>
+                setParams((p) => ({ ...p, pskPhaseOffsetDeg: parseInt(e.target.value, 10) }))
+              }
+              className="w-full accent-[#C85A32] cursor-pointer"
+            />
+          </label>
+        )}
+
+        <label className="block space-y-1 pt-1 border-t border-[#E6E4DD]">
+          <div className="flex justify-between font-mono text-[11px]">
+            <span className="text-[#585651]">AWGN SNR (E_s/N₀)</span>
+            <span className="font-bold text-[#059669] tabular-nums">
+              {params.snrDb.toFixed(1)} dB
+            </span>
+          </div>
+          <input
+            type="range"
+            min={2}
+            max={24}
+            step={0.5}
+            value={params.snrDb}
+            onChange={(e) =>
+              setParams((p) => ({ ...p, snrDb: parseFloat(e.target.value) }))
+            }
+            className="w-full accent-[#059669] cursor-pointer"
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={() => setParams((p) => ({ ...p, noiseSeed: p.noiseSeed + 1 }))}
+          className="w-full py-1.5 px-2.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[11px] font-mono font-semibold text-[#1A1917] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <RefreshCw className="w-3 h-3" />
+          <span>Resample Noise Cloud</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  // ==========================================================================
+  // Main Packed Visualization Stage (Fits Non-Scrolling Desktop Viewport)
+  // ==========================================================================
+  const kpiStrip = (
+    <div className="bg-white rounded-lg border border-[#E6E4DD] px-3.5 py-2.5 shadow-xs grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          Bits / Symbol (m)
+        </div>
+        <div className="text-sm font-mono font-bold text-[#1A1917] tabular-nums">
+          {sim.bitsPerSymbol} bits <span className="text-[11px] font-normal text-[#75736E]">(M={sim.orderM})</span>
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          Bit Rate (R_b = mR_s)
+        </div>
+        <div className="text-sm font-mono font-bold text-[#1A1917] tabular-nums">
+          {sim.bitRateBps.toFixed(1)} bps
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          Bandwidth (B)
+        </div>
+        <div className="text-sm font-mono font-bold text-[#C85A32] tabular-nums">
+          {sim.bandwidthHz.toFixed(2)} Hz
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          Spectral Eff. (η)
+        </div>
+        <div className="text-sm font-mono font-bold text-[#2563EB] tabular-nums">
+          {sim.spectralEfficiency.toFixed(2)} bps/Hz
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          {sim.scheme === 'M-ASK'
+            ? 'Avg Energy E[a_k²]'
+            : sim.scheme === 'M-FSK'
+            ? 'Tone Spacing 2Δf'
+            : 'Min Dist. d_min'}
+        </div>
+        <div className="text-sm font-mono font-bold text-[#059669] tabular-nums">
+          {sim.scheme === 'M-ASK'
+            ? `${sim.avgAmplitudeEnergy.toFixed(2)} A²`
+            : sim.scheme === 'M-FSK'
+            ? `${sim.toneSpacingHz.toFixed(2)} Hz`
+            : `${sim.dMin.toFixed(3)}`}
+        </div>
+      </div>
+    </div>
+  );
+
+  const workbenchContent = (
+    <div className="space-y-3">
+      {kpiStrip}
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-stretch">
+        {/* Left Column: Waveforms + Magnitude Spectrum */}
+        <div className="xl:col-span-7 flex flex-col gap-3 min-w-0">
+          <LabCanvasCard
+            title={`Baseband & Passband Waveforms (${sim.orderM}-${sim.scheme.slice(2)})`}
+            rightMeta={`Ts=${(1 / sim.symbolRateHz).toFixed(2)}s · ${sim.groupedSymbols.length} symbols`}
+            heightClass="h-52 sm:h-56"
+            ariaLabel="M-ary passband waveforms"
+            deps={[sim, playbackState]}
+            isGridVisible={isGridVisible}
+            registerLivePainter={registerLivePainter}
+            onRender={renderWaveforms}
+            footer={
+              <>
+                <span>
+                  {sim.scheme === 'M-ASK'
+                    ? 'Blue: x_BB(t) · Terracotta: s(t) = a_k g(t)cos(2πf_c t)'
+                    : sim.scheme === 'M-FSK'
+                    ? 'Blue: tone offset f_i − f_c · Terracotta: constant-envelope s(t)'
+                    : 'Blue: I(t) · Green: Q(t) · Terracotta: s(t)'}
+                </span>
+                <span className="tabular-nums">fc={sim.carrierFreqHz} Hz</span>
+              </>
+            }
+          />
+
+          <LabCanvasCard
+            title="Passband Magnitude Spectrum |S(f)|"
+            heightClass="h-44 sm:h-48"
+            ariaLabel="M-ary passband magnitude spectrum"
+            deps={[sim, spectrumMode]}
+            isGridVisible={isGridVisible}
+            onRender={renderSpectrum}
+            rightMeta={
+              <div className="inline-flex rounded border border-[#E6E4DD] p-0.5 bg-[#FAF9F6]">
+                {(['db', 'linear'] as SpectrumDisplayMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setSpectrumMode(mode)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase cursor-pointer ${
+                      spectrumMode === mode
+                        ? 'bg-white text-[#C85A32] font-bold shadow-2xs'
+                        : 'text-[#75736E] hover:text-[#1A1917]'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            }
+            footer={
+              <>
+                <span>
+                  {sim.scheme === 'M-FSK'
+                    ? `Tone spread expands bandwidth with M (${sim.orderM} tones at 2Δf=${sim.toneSpacingHz.toFixed(1)}Hz)`
+                    : `Main-lobe null-to-null width B = (1+α)R_s = ${sim.bandwidthHz.toFixed(2)} Hz`}
+                </span>
+                <span className="tabular-nums">η = {sim.spectralEfficiency.toFixed(2)} bps/Hz</span>
+              </>
+            }
+          />
+        </div>
+
+        {/* Right Column: Constellation / Signal-Space View */}
+        <div className="xl:col-span-5 flex flex-col min-w-0">
+          <LabCanvasCard
+            title={
+              sim.scheme === 'M-ASK'
+                ? '1D Amplitude Signal Space & ML Thresholds'
+                : sim.scheme === 'M-FSK'
+                ? 'Orthogonal Frequency Tone Bank (M-FSK)'
+                : `${sim.orderM}-PSK Unit-Circle Constellation`
+            }
+            heightClass="h-72 xl:h-[26.5rem]"
+            ariaLabel="M-ary constellation and noise scatter"
+            deps={[sim, params.pskPhaseOffsetDeg]}
+            isGridVisible={isGridVisible}
+            onRender={renderConstellation}
+            rightMeta={
+              <span className="tabular-nums">
+                SER: {formatSciProb(sim.theoreticalSer)} (Sim: {formatSciProb(sim.empiricalSer)})
+              </span>
+            }
+            footer={
+              <>
+                <span>Green: correct · Red: symbol error (240 AWGN trials)</span>
+                <span className="tabular-nums">d_min = {sim.dMin.toFixed(3)}</span>
+              </>
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
+
+  const fullscreenWorkbenchContent = (
+    <div className="flex-1 min-h-0 flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 shrink-0">
+        <span className="text-xs font-mono font-bold text-[#1A1917]">
+          {sim.orderM}-{sim.scheme.slice(2)} · R_b={sim.bitRateBps.toFixed(1)}bps · B={sim.bandwidthHz.toFixed(2)}Hz · η={sim.spectralEfficiency.toFixed(2)}bps/Hz
+        </span>
+        <div className="inline-flex rounded-md border border-[#E6E4DD] bg-[#FAF9F6] p-0.5 text-[11px] font-mono">
+          {(
+            [
+              { id: 'waveforms', label: 'Waveforms' },
+              { id: 'spectrum', label: 'Spectrum' },
+              { id: 'constellation', label: 'Signal Space' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFsActivePanel(tab.id)}
+              className={`px-2.5 py-1 rounded cursor-pointer transition-colors ${
+                fsActivePanel === tab.id
+                  ? 'bg-white text-[#C85A32] font-bold shadow-2xs'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 flex flex-col">
+        {fsActivePanel === 'waveforms' && (
+          <LabCanvasCard
+            title={`Baseband & Passband Waveforms (${sim.orderM}-${sim.scheme.slice(2)})`}
+            heightClass="flex-1 min-h-[260px]"
+            ariaLabel="Fullscreen waveforms"
+            deps={[sim, playbackState, fsActivePanel]}
+            isGridVisible={isGridVisible}
+            registerLivePainter={registerLivePainter}
+            onRender={renderWaveforms}
+          />
+        )}
+        {fsActivePanel === 'spectrum' && (
+          <LabCanvasCard
+            title="Passband Magnitude Spectrum |S(f)|"
+            heightClass="flex-1 min-h-[260px]"
+            ariaLabel="Fullscreen spectrum"
+            deps={[sim, spectrumMode, fsActivePanel]}
+            isGridVisible={isGridVisible}
+            onRender={renderSpectrum}
+          />
+        )}
+        {fsActivePanel === 'constellation' && (
+          <LabCanvasCard
+            title={`${sim.orderM}-${sim.scheme.slice(2)} Signal Space`}
+            heightClass="flex-1 min-h-[260px]"
+            ariaLabel="Fullscreen constellation"
+            deps={[sim, params.pskPhaseOffsetDeg, fsActivePanel]}
+            isGridVisible={isGridVisible}
+            onRender={renderConstellation}
+          />
+        )}
+      </div>
+
+      <DraggableFullscreenControls>
+        <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+          <div className="flex items-center gap-1">
+            {(['M-ASK', 'M-FSK', 'M-PSK'] as MaryScheme[]).map((sch) => (
+              <button
+                key={sch}
+                type="button"
+                onClick={() => handleSchemeChange(sch)}
+                className={`px-2 py-0.5 rounded border cursor-pointer ${
+                  params.scheme === sch
+                    ? 'bg-[#C85A32] text-white border-[#C85A32] font-bold'
+                    : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+                }`}
+              >
+                {sch}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1">
+            {availableOrders.map((ord) => (
+              <button
+                key={ord}
+                type="button"
+                onClick={() => setParams((p) => ({ ...p, orderM: ord }))}
+                className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                  sim.orderM === ord
+                    ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                    : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+                }`}
+              >
+                M={ord}
+              </button>
+            ))}
+          </div>
+
+          <label className="flex items-center gap-1.5">
+            <span className="text-[#585651]">SNR</span>
+            <input
+              type="range"
+              min={2}
+              max={24}
+              step={0.5}
+              value={params.snrDb}
+              onChange={(e) => setParams((p) => ({ ...p, snrDb: parseFloat(e.target.value) }))}
+              className="w-20 accent-[#059669] cursor-pointer"
+            />
+            <span className="font-bold text-[#059669] tabular-nums">{params.snrDb.toFixed(1)}dB</span>
+          </label>
+
+          <div className="flex items-center gap-1.5 ml-auto">
+            <button
+              type="button"
+              onClick={() => setIsFsExtraOpen((v) => !v)}
+              className="px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[#1A1917] font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>More</span>
+              {isFsExtraOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlaybackState((p) => (p === 'playing' ? 'paused' : 'playing'))}
+              className="px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[#1A1917] font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              {playbackState === 'playing' ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              <span>{playbackState === 'playing' ? 'Pause' : 'Play'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsGridVisible((v) => !v)}
+              className="px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[#1A1917] flex items-center gap-1 cursor-pointer"
+            >
+              <Grid className="w-3 h-3" />
+              <span>Grid</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(false)}
+              className="px-2.5 py-1 bg-[#1A1917] text-white rounded font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <Minimize2 className="w-3 h-3" />
+              <span>Exit</span>
+            </button>
+          </div>
+        </div>
+
+        {isFsExtraOpen && (
+          <div className="mt-2 pt-2 border-t border-[#E6E4DD] flex flex-wrap items-center gap-4 text-[11px] font-mono">
+            <label className="flex items-center gap-1.5">
+              <span className="text-[#585651]">R_s</span>
+              <input
+                type="range"
+                min={0.5}
+                max={4.0}
+                step={0.5}
+                value={params.symbolRateHz}
+                onChange={(e) => setParams((p) => ({ ...p, symbolRateHz: parseFloat(e.target.value) }))}
+                className="w-20 accent-[#C85A32]"
+              />
+              <span>{params.symbolRateHz.toFixed(1)}</span>
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="text-[#585651]">f_c</span>
+              <input
+                type="range"
+                min={6}
+                max={24}
+                step={1}
+                value={params.carrierFreqHz}
+                onChange={(e) => setParams((p) => ({ ...p, carrierFreqHz: parseFloat(e.target.value) }))}
+                className="w-20 accent-[#C85A32]"
+              />
+              <span>{params.carrierFreqHz}Hz</span>
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="text-[#585651]">α</span>
+              <input
+                type="range"
+                min={0.05}
+                max={1.0}
+                step={0.05}
+                value={params.rollOffAlpha}
+                onChange={(e) => setParams((p) => ({ ...p, rollOffAlpha: parseFloat(e.target.value) }))}
+                className="w-20 accent-[#2563EB]"
+              />
+              <span>{params.rollOffAlpha.toFixed(2)}</span>
+            </label>
+            <button
+              type="button"
+              onClick={handleResetParameters}
+              className="ml-auto px-2 py-0.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          </div>
+        )}
+      </DraggableFullscreenControls>
+    </div>
+  );
+
+  const schemeFormula =
+    params.scheme === 'M-ASK'
+      ? `x_{BB}(t) = \\sum_k a_k g(t-kT_s), \\; a_k \\in \\{0,A,\\dots,${sim.orderM - 1}A\\}, \\; \\mathbb{E}[a_k^2]=${sim.avgAmplitudeEnergy.toFixed(2)}A^2`
+      : params.scheme === 'M-FSK'
+      ? `f_i = f_c + (2i - ${sim.orderM} + 1)\\Delta f, \\; B \\approx (${sim.orderM}-1)(2\\Delta f) + (1+\\alpha)R_s`
+      : `a_i = e^{j(\\theta_0 + 2\\pi i/${sim.orderM})}, \\; d_{\\min} = 2\\sin\\!\\left(\\frac{\\pi}{${sim.orderM}}\\right) = ${sim.dMin.toFixed(3)}`;
+
+  const dynamicPrinciples = [
+    {
+      title: `${sim.orderM}-${params.scheme.slice(2)} Rate vs. Bandwidth Trade-off`,
+      body: `Grouping m = ${sim.bitsPerSymbol} bits per symbol lifts R_b to ${sim.bitRateBps.toFixed(
+        1
+      )} bps. ${
+        params.scheme === 'M-FSK'
+          ? `Because M-FSK uses ${sim.orderM} orthogonal tones spaced by 2Δf = ${sim.toneSpacingHz.toFixed(
+              1
+            )} Hz, bandwidth grows to ${sim.bandwidthHz.toFixed(2)} Hz.`
+          : `For ${params.scheme}, passband bandwidth remains B = (1 + α)R_s = ${sim.bandwidthHz.toFixed(
+              2
+            )} Hz, raising spectral efficiency η to ${sim.spectralEfficiency.toFixed(2)} bps/Hz.`
+      }`,
+    },
+    {
+      title: 'AWGN Distance & Symbol Error Sensitivity',
+      body:
+        params.scheme === 'M-ASK'
+          ? `Adjacent levels sit Δ = A apart across {0..${sim.orderM - 1}A} with average level energy E[a_k²] = ${sim.avgAmplitudeEnergy.toFixed(
+              2
+            )}A², demanding higher transmit power as M rises.`
+          : params.scheme === 'M-FSK'
+          ? `Constant-envelope pulses resist amplitude nonlinearities and gain power efficiency as M increases, trading spectral efficiency (η = ${sim.spectralEfficiency.toFixed(
+              2
+            )} bps/Hz) for orthogonal tone space.`
+          : `Unit-circle phases step by Δθ = ${(360 / sim.orderM).toFixed(
+              1
+            )}° so d_min = 2 sin(π/${sim.orderM}) = ${sim.dMin.toFixed(
+              3
+            )} shrinks rapidly at high M, raising phase-noise and AWGN sensitivity.`,
+    },
+  ];
+
+  return (
+    <DigitalLabShell
+      subTopic={subTopic}
+      statusLabel={statusLabel}
+      statusTone={statusTone}
+      statusIcon={
+        statusTone === 'nominal' ? (
+          <CheckCircle2 className="w-3.5 h-3.5" />
+        ) : (
+          <AlertTriangle className="w-3.5 h-3.5" />
+        )
+      }
+      onNavigateHome={onNavigateHome}
+      onNavigateModule={onNavigateModule}
+      onResetParameters={handleResetParameters}
+      controlSidebar={controlSidebar}
+      workbenchContent={workbenchContent}
+      fullscreenWorkbenchContent={fullscreenWorkbenchContent}
+      playbackState={playbackState}
+      onPlay={() => setPlaybackState('playing')}
+      onPause={() => setPlaybackState('paused')}
+      onResetPlayback={() => {
+        setPlaybackState('paused');
+        animOffsetRef.current = 0;
+      }}
+      speed={speed}
+      onSpeedChange={setSpeed}
+      isGridVisible={isGridVisible}
+      onToggleGrid={() => setIsGridVisible((v) => !v)}
+      isFullscreen={isFullscreen}
+      onToggleFullscreen={setIsFullscreen}
+      hideFullscreenHeader={true}
+      isLiveSimulationReady={true}
+      analyticalFormula={schemeFormula}
+      analyticalFormulaLabel={`Module 3.7 ${sim.orderM}-${params.scheme.slice(2)} Governing Relation`}
+      keyPrinciples={dynamicPrinciples}
+      toolbarTitle={`3.7 ${sim.orderM}-${params.scheme.slice(2)} Lab`}
+      toolbarMeta={`m=${sim.bitsPerSymbol}b · Rb=${sim.bitRateBps.toFixed(1)}bps · B=${sim.bandwidthHz.toFixed(2)}Hz · η=${sim.spectralEfficiency.toFixed(2)}`}
+    />
+  );
+};
+
+export default Module3_7_MaryPassband;

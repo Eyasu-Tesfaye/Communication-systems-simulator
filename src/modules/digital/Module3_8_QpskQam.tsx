@@ -1,0 +1,1361 @@
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  Shuffle,
+  RefreshCw,
+  Play,
+  Pause,
+  Grid,
+  Minimize2,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+} from 'lucide-react';
+import { DIGITAL_MODULES } from '../../data/modules';
+import { DigitalLabShell } from './DigitalLabShell';
+import {
+  DigitalLabProps,
+  QpskQamScheme,
+  QamOrder,
+  QpskQamParams,
+  DEFAULT_QPSK_QAM_PARAMS,
+  sanitizeBitString,
+} from './types';
+import { runQpskQamSimulation } from './qpskQamEngine';
+import { PlaybackState } from '../../components/SimulationToolbar';
+import { DraggableFullscreenControls } from '../../components/DraggableFullscreenControls';
+import { useTheme, getCanvasTheme, CanvasThemePalette } from '../../context/ThemeContext';
+
+type SpectrumDisplayMode = 'db' | 'linear';
+
+interface QamCanvasCardProps {
+  title: string;
+  subtitle?: string;
+  rightMeta?: React.ReactNode;
+  heightClass: string;
+  ariaLabel: string;
+  deps: unknown[];
+  isGridVisible: boolean;
+  registerLivePainter?: (fn: () => void) => () => void;
+  onRender: (
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    palette: CanvasThemePalette,
+    isDark: boolean,
+    hoverPos: { x: number; y: number } | null
+  ) => void;
+  footer?: React.ReactNode;
+}
+
+const QamCanvasCard: React.FC<QamCanvasCardProps> = ({
+  title,
+  subtitle,
+  rightMeta,
+  heightClass,
+  ariaLabel,
+  deps,
+  isGridVisible,
+  registerLivePainter,
+  onRender,
+  footer,
+}) => {
+  const { isDark } = useTheme();
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderRef = useRef(onRender);
+  renderRef.current = onRender;
+  const hoverPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const paint = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width === 0 || height === 0) return;
+
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const palette = getCanvasTheme(isDark);
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, height);
+
+    if (isGridVisible) {
+      ctx.strokeStyle = palette.gridMinor;
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 8; i++) {
+        const x = (i / 8) * width;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.stroke();
+      }
+      for (let j = 1; j < 6; j++) {
+        const y = (j / 6) * height;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+    }
+
+    renderRef.current(ctx, width, height, palette, isDark, hoverPosRef.current);
+    ctx.restore();
+  }, [isDark, isGridVisible]);
+
+  useEffect(() => {
+    paint();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paint, ...deps]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const obs = new ResizeObserver(() => paint());
+    obs.observe(canvas);
+    return () => obs.disconnect();
+  }, [paint]);
+
+  useEffect(() => {
+    if (!registerLivePainter) return;
+    return registerLivePainter(paint);
+  }, [registerLivePainter, paint]);
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    hoverPosRef.current = {
+      x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
+      y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
+    };
+    paint();
+  };
+
+  const handlePointerLeave = () => {
+    if (hoverPosRef.current !== null) {
+      hoverPosRef.current = null;
+      paint();
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-lg border border-[#E6E4DD] p-3 shadow-xs flex flex-col gap-2 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD]">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-[#1A1917] truncate">
+            {title}
+          </h2>
+          {subtitle && (
+            <span className="text-[11px] font-mono text-[#75736E] truncate hidden sm:inline">
+              {subtitle}
+            </span>
+          )}
+        </div>
+        {rightMeta && (
+          <div className="text-[11px] font-mono text-[#585651] tabular-nums shrink-0">
+            {rightMeta}
+          </div>
+        )}
+      </div>
+
+      <div
+        className={`relative w-full ${heightClass} bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden`}
+      >
+        <canvas
+          ref={canvasRef}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          className="absolute inset-0 w-full h-full block cursor-crosshair touch-none"
+          aria-label={ariaLabel}
+        />
+      </div>
+
+      {footer && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono text-[#75736E]">
+          {footer}
+        </div>
+      )}
+    </div>
+  );
+};
+
+function formatSciProb(p: number): string {
+  if (p <= 1e-9) return '< 1e-9';
+  if (p < 1e-3) return p.toExponential(2);
+  return `${(p * 100).toFixed(2)}%`;
+}
+
+export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
+  onNavigateHome,
+  onNavigateModule,
+}) => {
+  const subTopic = DIGITAL_MODULES[7];
+  const [params, setParams] = useState<QpskQamParams>(DEFAULT_QPSK_QAM_PARAMS);
+  const [bitDraft, setBitDraft] = useState<string>(DEFAULT_QPSK_QAM_PARAMS.bitSequence);
+  const [spectrumMode, setSpectrumMode] = useState<SpectrumDisplayMode>('db');
+  const [playbackState, setPlaybackState] = useState<PlaybackState>('paused');
+  const [speed, setSpeed] = useState<string>('1×');
+  const [isGridVisible, setIsGridVisible] = useState<boolean>(true);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFsExtraOpen, setIsFsExtraOpen] = useState<boolean>(false);
+  const [fsActivePanel, setFsActivePanel] = useState<'constellation' | 'waveforms' | 'spectrum'>('constellation');
+
+  const animOffsetRef = useRef<number>(0);
+  const paintersRef = useRef<Set<() => void>>(new Set());
+  const registerLivePainter = useCallback((fn: () => void) => {
+    paintersRef.current.add(fn);
+    return () => {
+      paintersRef.current.delete(fn);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (playbackState !== 'playing') return;
+    const speedFactor = parseFloat(speed) || 1;
+    let rafId = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      animOffsetRef.current = (animOffsetRef.current + dt * speedFactor * 0.6) % 1;
+      paintersRef.current.forEach((fn) => fn());
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [playbackState, speed]);
+
+  const sim = useMemo(() => runQpskQamSimulation(params), [params]);
+
+  const handleSchemeSwitch = (scheme: QpskQamScheme) => {
+    setParams((prev) => ({
+      ...prev,
+      scheme,
+      qamOrder: scheme === 'QPSK' ? 4 : prev.qamOrder === 4 ? 16 : prev.qamOrder,
+    }));
+  };
+
+  const handleBitstreamCommit = (raw: string) => {
+    const clean = sanitizeBitString(raw, DEFAULT_QPSK_QAM_PARAMS.bitSequence, 24);
+    setBitDraft(clean);
+    setParams((prev) => ({ ...prev, bitSequence: clean }));
+  };
+
+  const handleRandomBits = () => {
+    const len = sim.bitsPerSymbol * 4; // 8, 16, or 24 bits for crisp 4 symbols
+    const rand = Array.from({ length: len }, () => (Math.random() < 0.5 ? '0' : '1')).join('');
+    setBitDraft(rand);
+    setParams((prev) => ({ ...prev, bitSequence: rand }));
+  };
+
+  const handleResetParameters = () => {
+    setParams(DEFAULT_QPSK_QAM_PARAMS);
+    setBitDraft(DEFAULT_QPSK_QAM_PARAMS.bitSequence);
+    setPlaybackState('paused');
+    animOffsetRef.current = 0;
+  };
+
+  const statusTone: 'nominal' | 'warning' | 'alert' =
+    sim.theoreticalSer > 0.1 ? 'alert' : sim.theoreticalSer > 0.01 ? 'warning' : 'nominal';
+  const statusLabel =
+    statusTone === 'alert'
+      ? `Dense Grid SER Risk (${formatSciProb(sim.theoreticalSer)})`
+      : statusTone === 'warning'
+      ? `Tight ${sim.orderM}-QAM Margin`
+      : `Unit-Energy ${sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`} Locked`;
+
+  // ==========================================================================
+  // Canvas Renderers (Dual-Theme Aware)
+  // ==========================================================================
+  const renderQuadratureWaveforms = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      palette: CanvasThemePalette,
+      _isDark: boolean,
+      hoverPos: { x: number; y: number } | null
+    ) => {
+      const padL = 44;
+      const padR = 14;
+      const padT = 26;
+      const padB = 22;
+      const plotW = Math.max(40, width - padL - padR);
+      const splitY = padT + (height - padT - padB) * 0.46;
+      const topH = Math.max(36, splitY - padT - 10);
+      const botTop = splitY + 12;
+      const botH = Math.max(40, height - padB - botTop);
+
+      const n = sim.tSec.length;
+      const totalTime = sim.tSec[n - 1] || 1;
+      const shiftFrac = playbackState === 'playing' ? animOffsetRef.current : 0;
+
+      // Symbol boundaries & grouped bit strings
+      for (const grp of sim.groupedSymbols) {
+        const x0 = padL + (grp.tStart / totalTime) * plotW;
+        const x1 = padL + (grp.tEnd / totalTime) * plotW;
+        ctx.strokeStyle = palette.gridMajor;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x0, padT);
+        ctx.lineTo(x0, height - padB);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = palette.ink;
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(grp.bits, (x0 + x1) / 2, 14);
+      }
+
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '600 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('Baseband Quadrature I(t) & Q(t)', padL + 4, padT + 10);
+      ctx.fillText('Passband s(t) = I(t)cos(2πf_c t) − Q(t)sin(2πf_c t)', padL + 4, botTop + 10);
+
+      let maxIQ = 1.1;
+      for (let i = 0; i < n; i++) {
+        maxIQ = Math.max(maxIQ, Math.abs(sim.waveI[i]), Math.abs(sim.waveQ[i]));
+      }
+      maxIQ *= 1.18;
+      const mapTopY = (v: number) => padT + topH * 0.5 - (v / maxIQ) * (topH * 0.44);
+
+      ctx.strokeStyle = palette.axisMuted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, padT + topH * 0.5);
+      ctx.lineTo(padL + plotW, padT + topH * 0.5);
+      ctx.stroke();
+
+      // I(t) trace
+      ctx.strokeStyle = palette.terracotta;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const idx = (i + Math.floor(shiftFrac * n)) % n;
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = mapTopY(sim.waveI[idx]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Q(t) trace
+      ctx.strokeStyle = palette.blue;
+      ctx.lineWidth = 1.65;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const idx = (i + Math.floor(shiftFrac * n)) % n;
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = mapTopY(sim.waveQ[idx]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Passband waveform
+      let maxS = 1.1;
+      for (let i = 0; i < n; i++) {
+        maxS = Math.max(maxS, Math.abs(sim.passbandWave[i]));
+      }
+      maxS *= 1.16;
+      const mapBotY = (v: number) => botTop + botH * 0.5 - (v / maxS) * (botH * 0.45);
+
+      ctx.strokeStyle = palette.axisMuted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, botTop + botH * 0.5);
+      ctx.lineTo(padL + plotW, botTop + botH * 0.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = palette.emerald;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const idx = (i + Math.floor(shiftFrac * n)) % n;
+        const x = padL + (i / (n - 1)) * plotW;
+        const y = mapBotY(sim.passbandWave[idx]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Hover readout
+      if (hoverPos && hoverPos.x >= padL && hoverPos.x <= padL + plotW) {
+        const idx = Math.min(
+          n - 1,
+          Math.max(0, Math.round(((hoverPos.x - padL) / plotW) * (n - 1)))
+        );
+        const effIdx = (idx + Math.floor(shiftFrac * n)) % n;
+        ctx.strokeStyle = palette.inkMuted;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(hoverPos.x, padT);
+        ctx.lineTo(hoverPos.x, height - padB);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const msg = `I=${sim.waveI[effIdx].toFixed(2)} Q=${sim.waveQ[effIdx].toFixed(
+          2
+        )} s=${sim.passbandWave[effIdx].toFixed(2)}`;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        const tw = ctx.measureText(msg).width + 12;
+        const bx = Math.min(width - tw - 6, Math.max(padL, hoverPos.x + 8));
+        ctx.fillStyle = palette.surface;
+        ctx.strokeStyle = palette.gridMajor;
+        ctx.fillRect(bx, botTop + 2, tw, 18);
+        ctx.strokeRect(bx, botTop + 2, tw, 18);
+        ctx.fillStyle = palette.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText(msg, bx + 6, botTop + 14);
+      }
+
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`+${maxIQ.toFixed(1)}`, padL - 5, padT + 10);
+      ctx.fillText(`-${maxIQ.toFixed(1)}`, padL - 5, padT + topH);
+      ctx.fillText(`+${maxS.toFixed(1)}`, padL - 5, botTop + 10);
+      ctx.fillText(`-${maxS.toFixed(1)}`, padL - 5, botTop + botH);
+
+      ctx.textAlign = 'center';
+      ctx.fillText('0 s', padL, height - 6);
+      ctx.fillText(`${(totalTime / 2).toFixed(2)} s`, padL + plotW / 2, height - 6);
+      ctx.fillText(`${totalTime.toFixed(2)} s`, padL + plotW, height - 6);
+    },
+    [sim, playbackState]
+  );
+
+  const renderSpectrum = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      palette: CanvasThemePalette,
+      _isDark: boolean,
+      hoverPos: { x: number; y: number } | null
+    ) => {
+      const padL = 44;
+      const padR = 16;
+      const padT = 18;
+      const padB = 24;
+      const plotW = Math.max(40, width - padL - padR);
+      const plotH = Math.max(40, height - padT - padB);
+      const spec = sim.spectrum;
+      if (spec.length < 2) return;
+      const fMax = spec[spec.length - 1].freqHz || 30;
+      const mapX = (f: number) => padL + (f / fMax) * plotW;
+      const mapY = (pt: (typeof spec)[number]) =>
+        spectrumMode === 'db'
+          ? padT + ((-pt.db) / 60) * plotH
+          : padT + (1 - pt.magnitude) * plotH;
+
+      const fLow = Math.max(0, params.carrierFreqHz - sim.bandwidthHz / 2);
+      const fHigh = Math.min(fMax, params.carrierFreqHz + sim.bandwidthHz / 2);
+      ctx.fillStyle = palette.terracottaSoft;
+      ctx.fillRect(mapX(fLow), padT, Math.max(2, mapX(fHigh) - mapX(fLow)), plotH);
+
+      ctx.strokeStyle = palette.terracotta;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (let i = 0; i < spec.length; i++) {
+        const x = mapX(spec[i].freqHz);
+        const y = mapY(spec[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      const xL = mapX(fLow);
+      const xR = mapX(fHigh);
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(xL, padT + 7);
+      ctx.lineTo(xR, padT + 7);
+      ctx.moveTo(xL, padT + 3);
+      ctx.lineTo(xL, padT + 11);
+      ctx.moveTo(xR, padT + 3);
+      ctx.lineTo(xR, padT + 11);
+      ctx.stroke();
+
+      ctx.fillStyle = palette.ink;
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`B = (1+α)R_s = ${sim.bandwidthHz.toFixed(2)} Hz`, (xL + xR) / 2, padT + 20);
+
+      ctx.strokeStyle = palette.axis;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, padT);
+      ctx.lineTo(padL, padT + plotH);
+      ctx.lineTo(padL + plotW, padT + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(spectrumMode === 'db' ? '0 dB' : '1.0', padL - 5, padT + 9);
+      ctx.fillText(spectrumMode === 'db' ? '-30' : '0.5', padL - 5, padT + plotH / 2 + 3);
+      ctx.fillText(spectrumMode === 'db' ? '-60' : '0.0', padL - 5, padT + plotH);
+
+      ctx.textAlign = 'center';
+      ctx.fillText('0 Hz', padL, height - 6);
+      ctx.fillText(`fc=${params.carrierFreqHz}Hz`, mapX(params.carrierFreqHz), height - 6);
+      ctx.fillText(`${fMax.toFixed(0)} Hz`, padL + plotW, height - 6);
+
+      if (hoverPos && hoverPos.x >= padL && hoverPos.x <= padL + plotW) {
+        const hf = ((hoverPos.x - padL) / plotW) * fMax;
+        ctx.strokeStyle = palette.axisMuted;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(hoverPos.x, padT);
+        ctx.lineTo(hoverPos.x, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = palette.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText(`f=${hf.toFixed(1)} Hz`, Math.min(width - 78, hoverPos.x + 5), padT + 32);
+      }
+    },
+    [sim, spectrumMode, params.carrierFreqHz]
+  );
+
+  const renderConstellation = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      palette: CanvasThemePalette,
+      _isDark: boolean,
+      hoverPos: { x: number; y: number } | null
+    ) => {
+      const cx = width / 2;
+      const cy = height / 2 + 4;
+      const halfSpanNorm = 1.45; // ±1.45 covers E[|a_k|^2]=1 square grids cleanly
+      const scale = Math.min(width, height) * 0.40 / halfSpanNorm;
+      const mapX = (iVal: number) => cx + iVal * scale;
+      const mapY = (qVal: number) => cy - qVal * scale;
+
+      // Primary I & Q Axes
+      ctx.strokeStyle = palette.axisMuted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(mapX(-1.38), cy);
+      ctx.lineTo(mapX(1.38), cy);
+      ctx.moveTo(cx, mapY(1.38));
+      ctx.lineTo(cx, mapY(-1.38));
+      ctx.stroke();
+
+      // Unit-energy E_s = 1 reference circle
+      ctx.strokeStyle = palette.gridMajor;
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, scale, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Square QAM Decision Boundaries (dashed amber grid)
+      ctx.strokeStyle = palette.amber;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      for (const b of sim.decisionAxisCoords) {
+        const bx = mapX(b);
+        const by = mapY(b);
+        ctx.beginPath();
+        ctx.moveTo(bx, mapY(1.3));
+        ctx.lineTo(bx, mapY(-1.3));
+        ctx.moveTo(mapX(-1.3), by);
+        ctx.lineTo(mapX(1.3), by);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Optional Equal-Es QPSK Reference Constellation Overlay (diamonds + chord)
+      if (params.equalEsComparison && sim.orderM > 4) {
+        ctx.strokeStyle = palette.blue;
+        ctx.lineWidth = 1.25;
+        for (const qpt of sim.qpskRefConstellation) {
+          const qx = mapX(qpt.iCoord);
+          const qy = mapY(qpt.qCoord);
+          ctx.beginPath();
+          ctx.moveTo(qx, qy - 6);
+          ctx.lineTo(qx + 6, qy);
+          ctx.lineTo(qx, qy + 6);
+          ctx.lineTo(qx - 6, qy);
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+
+      // Highlight d_min chord between two central adjacent states
+      const centerCol = Math.floor(sim.gridSide / 2) - 1;
+      const centerRow = Math.floor(sim.gridSide / 2);
+      const pA = sim.constellation.find((p) => p.row === centerRow && p.col === centerCol);
+      const pB = sim.constellation.find((p) => p.row === centerRow && p.col === centerCol + 1);
+      if (pA && pB) {
+        const ax = mapX(pA.iCoord);
+        const ay = mapY(pA.qCoord);
+        const bx = mapX(pB.iCoord);
+        const by = mapY(pB.qCoord);
+        ctx.strokeStyle = palette.blue;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+
+        ctx.fillStyle = palette.blue;
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`d_min=${sim.dMin.toFixed(3)}`, (ax + bx) / 2, ay + 13);
+      }
+
+      // AWGN Received Symbols y_k = a_k + n_k
+      for (const s of sim.noisyScatter) {
+        const sx = mapX(s.iVal);
+        const sy = mapY(s.qVal);
+        if (sx < 6 || sx > width - 6 || sy < 6 || sy > height - 6) continue;
+        ctx.fillStyle = s.isError ? palette.red : palette.emerald;
+        ctx.globalAlpha = s.isError ? 0.85 : 0.4;
+        ctx.beginPath();
+        ctx.arc(sx, sy, s.isError ? 2.8 : 1.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Nearest constellation hover lookup
+      let hovered = sim.constellation[0];
+      let minDist = Infinity;
+      if (hoverPos) {
+        for (const pt of sim.constellation) {
+          const px = mapX(pt.iCoord);
+          const py = mapY(pt.qCoord);
+          const d = Math.hypot(hoverPos.x - px, hoverPos.y - py);
+          if (d < minDist) {
+            minDist = d;
+            hovered = pt;
+          }
+        }
+      }
+
+      // Ideal Constellation Symbols
+      for (const pt of sim.constellation) {
+        const px = mapX(pt.iCoord);
+        const py = mapY(pt.qCoord);
+        const isHovered = hoverPos !== null && minDist < 34 && hovered.index === pt.index;
+
+        ctx.fillStyle = isHovered ? palette.blue : palette.terracotta;
+        ctx.strokeStyle = palette.halo;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(px, py, sim.orderM === 64 ? (isHovered ? 5 : 3.2) : isHovered ? 6.5 : 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Render bit codewords for QPSK (4) and 16-QAM (16), or hovered state in 64-QAM
+        if (sim.orderM <= 16 || isHovered) {
+          ctx.fillStyle = palette.ink;
+          ctx.font =
+            sim.orderM === 4
+              ? 'bold 11px "JetBrains Mono", monospace'
+              : 'bold 9px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(pt.bits, px, py - 9);
+        }
+      }
+
+      // Header & Axis Labels
+      ctx.fillStyle = palette.ink;
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        `${sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`} (${params.grayCoded ? 'Gray' : 'Binary'}) · Norm 1/${sim.normFactorLabel}`,
+        10,
+        17
+      );
+
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('Q', cx - 6, 17);
+      ctx.fillText('I', width - 10, cy - 6);
+
+      if (hoverPos && minDist < 34) {
+        ctx.fillStyle = palette.ink;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `State "${hovered.bits}" · (${hovered.rawI >= 0 ? `+${hovered.rawI}` : hovered.rawI}, ${
+            hovered.rawQ >= 0 ? `+${hovered.rawQ}` : hovered.rawQ
+          })/${sim.normFactorLabel} · E=|a|²=${(
+            hovered.iCoord * hovered.iCoord +
+            hovered.qCoord * hovered.qCoord
+          ).toFixed(2)}`,
+          10,
+          height - 9
+        );
+      } else if (params.equalEsComparison && sim.orderM > 4) {
+        ctx.fillStyle = palette.blue;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `Blue ◇ = Equal-Es QPSK ref (d_min=${sim.qpskRefDMin.toFixed(2)} vs ${sim.dMin.toFixed(2)})`,
+          10,
+          height - 9
+        );
+      }
+    },
+    [sim, params.grayCoded, params.equalEsComparison]
+  );
+
+  // ==========================================================================
+  // Left Control Sidebar
+  // ==========================================================================
+  const controlSidebar = (
+    <div className="space-y-3 text-xs">
+      {/* Scheme Switcher */}
+      <div>
+        <div className="text-[10.5px] font-mono uppercase tracking-wider text-[#75736E] font-semibold mb-1.5">
+          Constellation Scheme
+        </div>
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-md bg-[#FAF9F6] border border-[#E6E4DD]">
+          {(['QPSK', 'M-QAM'] as QpskQamScheme[]).map((sch) => (
+            <button
+              key={sch}
+              type="button"
+              onClick={() => handleSchemeSwitch(sch)}
+              className={`py-1.5 px-2 rounded text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                params.scheme === sch
+                  ? 'bg-white text-[#C85A32] border border-[#C85A32]/40 shadow-2xs'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+            >
+              {sch === 'QPSK' ? 'QPSK (M=4)' : 'M-QAM'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* M-QAM Order Selector */}
+      {params.scheme === 'M-QAM' && (
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10.5px] font-mono uppercase tracking-wider text-[#75736E] font-semibold">
+              Square QAM Order
+            </span>
+            <span className="font-mono font-bold text-[#C85A32] tabular-nums">
+              m = {sim.bitsPerSymbol} bits/sym
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {([16, 64] as QamOrder[]).map((ord) => (
+              <button
+                key={ord}
+                type="button"
+                onClick={() => setParams((p) => ({ ...p, qamOrder: ord }))}
+                className={`py-1.5 rounded border text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                  sim.orderM === ord
+                    ? 'bg-[#FBF4F0] border-[#C85A32] text-[#C85A32]'
+                    : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                }`}
+              >
+                {ord}-QAM
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Mapping & Equal-Es Comparison Toggles */}
+      <div className="pt-2 border-t border-[#E6E4DD] space-y-2">
+        <label className="flex items-center justify-between cursor-pointer select-none">
+          <span className="font-mono text-[11px] text-[#585651]">Gray-Coded Bit Mapping</span>
+          <input
+            type="checkbox"
+            checked={params.grayCoded}
+            onChange={(e) => setParams((p) => ({ ...p, grayCoded: e.target.checked }))}
+            className="accent-[#C85A32] cursor-pointer"
+          />
+        </label>
+        <label className="flex items-center justify-between cursor-pointer select-none">
+          <span className="font-mono text-[11px] text-[#585651]">Equal-E_s QPSK Overlay</span>
+          <input
+            type="checkbox"
+            checked={params.equalEsComparison}
+            onChange={(e) => setParams((p) => ({ ...p, equalEsComparison: e.target.checked }))}
+            className="accent-[#2563EB] cursor-pointer"
+          />
+        </label>
+      </div>
+
+      {/* Bitstream Input + Grouped Symbol Strip */}
+      <div className="pt-2 border-t border-[#E6E4DD] space-y-1.5">
+        <div className="flex items-center justify-between">
+          <label
+            htmlFor="qam-bitstream-input"
+            className="text-[10.5px] font-mono uppercase tracking-wider text-[#75736E] font-semibold"
+          >
+            Bit Stream ({sim.rawBitCount}b)
+          </label>
+          <button
+            type="button"
+            onClick={handleRandomBits}
+            className="inline-flex items-center gap-1 text-[10.5px] font-mono text-[#C85A32] hover:underline cursor-pointer"
+          >
+            <Shuffle className="w-3 h-3" />
+            <span>Random</span>
+          </button>
+        </div>
+        <input
+          id="qam-bitstream-input"
+          type="text"
+          value={bitDraft}
+          onChange={(e) => {
+            const raw = e.target.value.replace(/[^01]/g, '').slice(0, 24);
+            setBitDraft(raw);
+            if (raw.length > 0) {
+              setParams((p) => ({ ...p, bitSequence: raw }));
+            }
+          }}
+          onBlur={() => handleBitstreamCommit(bitDraft)}
+          placeholder="1011001011100101"
+          className="w-full px-2.5 py-1.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] font-mono text-xs text-[#1A1917] tracking-widest focus:outline-none focus:border-[#C85A32]"
+        />
+        <div className="text-[10px] font-mono text-[#585651] leading-relaxed break-all">
+          Grouped ({sim.bitsPerSymbol}b):{' '}
+          <span className="font-semibold text-[#1A1917]">
+            {sim.groupedSymbols.map((g) => g.bits).join(' · ')}
+          </span>
+        </div>
+      </div>
+
+      {/* Signal & Channel Sliders */}
+      <div className="pt-2 border-t border-[#E6E4DD] space-y-2.5">
+        <label className="block space-y-1">
+          <div className="flex justify-between font-mono text-[11px]">
+            <span className="text-[#585651]">Symbol Rate R_s</span>
+            <span className="font-bold text-[#1A1917] tabular-nums">
+              {params.symbolRateHz.toFixed(1)} sym/s
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.5}
+            max={4.0}
+            step={0.5}
+            value={params.symbolRateHz}
+            onChange={(e) =>
+              setParams((p) => ({ ...p, symbolRateHz: parseFloat(e.target.value) }))
+            }
+            className="w-full accent-[#C85A32] cursor-pointer"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <div className="flex justify-between font-mono text-[11px]">
+            <span className="text-[#585651]">Carrier Freq f_c</span>
+            <span className="font-bold text-[#1A1917] tabular-nums">
+              {params.carrierFreqHz.toFixed(0)} Hz
+            </span>
+          </div>
+          <input
+            type="range"
+            min={6}
+            max={24}
+            step={1}
+            value={params.carrierFreqHz}
+            onChange={(e) =>
+              setParams((p) => ({ ...p, carrierFreqHz: parseFloat(e.target.value) }))
+            }
+            className="w-full accent-[#C85A32] cursor-pointer"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <div className="flex justify-between font-mono text-[11px]">
+            <span className="text-[#585651]">Pulse Roll-Off α</span>
+            <span className="font-bold text-[#1A1917] tabular-nums">
+              {params.rollOffAlpha.toFixed(2)}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.05}
+            max={1.0}
+            step={0.05}
+            value={params.rollOffAlpha}
+            onChange={(e) =>
+              setParams((p) => ({ ...p, rollOffAlpha: parseFloat(e.target.value) }))
+            }
+            className="w-full accent-[#2563EB] cursor-pointer"
+          />
+        </label>
+
+        <label className="block space-y-1 pt-1 border-t border-[#E6E4DD]">
+          <div className="flex justify-between font-mono text-[11px]">
+            <span className="text-[#585651]">AWGN SNR (E_s/N₀)</span>
+            <span className="font-bold text-[#059669] tabular-nums">
+              {params.snrDb.toFixed(1)} dB
+            </span>
+          </div>
+          <input
+            type="range"
+            min={4}
+            max={28}
+            step={0.5}
+            value={params.snrDb}
+            onChange={(e) =>
+              setParams((p) => ({ ...p, snrDb: parseFloat(e.target.value) }))
+            }
+            className="w-full accent-[#059669] cursor-pointer"
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={() => setParams((p) => ({ ...p, noiseSeed: p.noiseSeed + 1 }))}
+          className="w-full py-1.5 px-2.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[11px] font-mono font-semibold text-[#1A1917] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <RefreshCw className="w-3 h-3" />
+          <span>Resample Noise Cloud</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  // ==========================================================================
+  // Main Packed Visualization Stage
+  // ==========================================================================
+  const kpiStrip = (
+    <div className="bg-white rounded-lg border border-[#E6E4DD] px-3.5 py-2.5 shadow-xs grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          Bit Rate (R_b)
+        </div>
+        <div className="text-sm font-mono font-bold text-[#1A1917] tabular-nums">
+          {sim.bitRateBps.toFixed(1)} bps{' '}
+          <span className="text-[11px] font-normal text-[#75736E]">({sim.bitsPerSymbol}b/sym)</span>
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          Bandwidth (B)
+        </div>
+        <div className="text-sm font-mono font-bold text-[#C85A32] tabular-nums">
+          {sim.bandwidthHz.toFixed(2)} Hz
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          Spectral Eff. (η)
+        </div>
+        <div className="text-sm font-mono font-bold text-[#2563EB] tabular-nums">
+          {sim.spectralEfficiency.toFixed(2)} bps/Hz
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          Min Distance d_min
+        </div>
+        <div className="text-sm font-mono font-bold text-[#059669] tabular-nums">
+          {sim.dMin.toFixed(3)}{' '}
+          <span className="text-[11px] font-normal text-[#75736E]">(E_s=1)</span>
+        </div>
+      </div>
+      <div>
+        <div className="text-[10px] font-mono uppercase tracking-wider text-[#75736E]">
+          PAPR / Linearity
+        </div>
+        <div className="text-sm font-mono font-bold text-[#1A1917] tabular-nums">
+          {sim.paprDb.toFixed(2)} dB{' '}
+          <span className="text-[11px] font-normal text-[#75736E]">
+            {sim.orderM === 4 ? '(Const.)' : '(PA Margin)'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+
+  const workbenchContent = (
+    <div className="space-y-3">
+      {kpiStrip}
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-stretch">
+        {/* Left: Quadrature Waveforms + Passband Spectrum */}
+        <div className="xl:col-span-7 flex flex-col gap-3 min-w-0">
+          <QamCanvasCard
+            title="Quadrature Baseband I(t), Q(t) & Passband s(t)"
+            rightMeta={`Ts=${(1 / sim.symbolRateHz).toFixed(2)}s · ${sim.groupedSymbols.length} symbols`}
+            heightClass="h-52 sm:h-56"
+            ariaLabel="QPSK and QAM waveforms"
+            deps={[sim, playbackState]}
+            isGridVisible={isGridVisible}
+            registerLivePainter={registerLivePainter}
+            onRender={renderQuadratureWaveforms}
+            footer={
+              <>
+                <span>Terracotta: I(t) · Blue: Q(t) · Green: s(t) = I(t)cos − Q(t)sin</span>
+                <span className="tabular-nums">fc={params.carrierFreqHz} Hz</span>
+              </>
+            }
+          />
+
+          <QamCanvasCard
+            title="Passband Magnitude Spectrum |S(f)|"
+            heightClass="h-44 sm:h-48"
+            ariaLabel="QPSK and QAM magnitude spectrum"
+            deps={[sim, spectrumMode, params.carrierFreqHz]}
+            isGridVisible={isGridVisible}
+            onRender={renderSpectrum}
+            rightMeta={
+              <div className="inline-flex rounded border border-[#E6E4DD] p-0.5 bg-[#FAF9F6]">
+                {(['db', 'linear'] as SpectrumDisplayMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setSpectrumMode(mode)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase cursor-pointer ${
+                      spectrumMode === mode
+                        ? 'bg-white text-[#C85A32] font-bold shadow-2xs'
+                        : 'text-[#75736E] hover:text-[#1A1917]'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            }
+            footer={
+              <>
+                <span>Same occupied bandwidth B = (1+α)R_s across QPSK, 16-QAM &amp; 64-QAM</span>
+                <span className="tabular-nums">η = {sim.spectralEfficiency.toFixed(2)} bps/Hz</span>
+              </>
+            }
+          />
+        </div>
+
+        {/* Right: Interactive 2D I/Q Constellation & Equal-Es Comparison */}
+        <div className="xl:col-span-5 flex flex-col min-w-0">
+          <QamCanvasCard
+            title={`Interactive 2D Constellation (${sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`})`}
+            heightClass="h-72 xl:h-[26.5rem]"
+            ariaLabel="Interactive 2D QPSK and QAM constellation"
+            deps={[sim, params.grayCoded, params.equalEsComparison]}
+            isGridVisible={isGridVisible}
+            onRender={renderConstellation}
+            rightMeta={
+              <span className="tabular-nums">
+                SER: {formatSciProb(sim.theoreticalSer)} (BER≈{formatSciProb(sim.theoreticalBerApprox)})
+              </span>
+            }
+            footer={
+              <>
+                <span>
+                  {params.equalEsComparison && sim.orderM > 4
+                    ? `Equal-E_s QPSK SER=${formatSciProb(sim.qpskRefSer)} · Emp SER=${formatSciProb(sim.empiricalSer)}`
+                    : `Hover any point to inspect codeword & E=|a|² · Emp BER=${formatSciProb(sim.empiricalBer)}`}
+                </span>
+                <span className="tabular-nums">E[|a_k|²] = {sim.avgEnergy.toFixed(2)}</span>
+              </>
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
+
+  const fullscreenWorkbenchContent = (
+    <div className="flex-1 min-h-0 flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 shrink-0">
+        <span className="text-xs font-mono font-bold text-[#1A1917]">
+          {sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`} · {params.grayCoded ? 'Gray' : 'Binary'} · R_b={sim.bitRateBps.toFixed(1)}bps · η={sim.spectralEfficiency.toFixed(2)}bps/Hz · d_min={sim.dMin.toFixed(3)}
+        </span>
+        <div className="inline-flex rounded-md border border-[#E6E4DD] bg-[#FAF9F6] p-0.5 text-[11px] font-mono">
+          {(
+            [
+              { id: 'constellation', label: 'I/Q Constellation' },
+              { id: 'waveforms', label: 'I/Q & Passband' },
+              { id: 'spectrum', label: 'Spectrum' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFsActivePanel(tab.id)}
+              className={`px-2.5 py-1 rounded cursor-pointer transition-colors ${
+                fsActivePanel === tab.id
+                  ? 'bg-white text-[#C85A32] font-bold shadow-2xs'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 flex flex-col">
+        {fsActivePanel === 'constellation' && (
+          <QamCanvasCard
+            title={`Interactive 2D Constellation (${sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`})`}
+            heightClass="flex-1 min-h-[260px]"
+            ariaLabel="Fullscreen constellation"
+            deps={[sim, params.grayCoded, params.equalEsComparison, fsActivePanel]}
+            isGridVisible={isGridVisible}
+            onRender={renderConstellation}
+          />
+        )}
+        {fsActivePanel === 'waveforms' && (
+          <QamCanvasCard
+            title="Quadrature Baseband I(t), Q(t) & Passband s(t)"
+            heightClass="flex-1 min-h-[260px]"
+            ariaLabel="Fullscreen quadrature waveforms"
+            deps={[sim, playbackState, fsActivePanel]}
+            isGridVisible={isGridVisible}
+            registerLivePainter={registerLivePainter}
+            onRender={renderQuadratureWaveforms}
+          />
+        )}
+        {fsActivePanel === 'spectrum' && (
+          <QamCanvasCard
+            title="Passband Magnitude Spectrum |S(f)|"
+            heightClass="flex-1 min-h-[260px]"
+            ariaLabel="Fullscreen spectrum"
+            deps={[sim, spectrumMode, params.carrierFreqHz, fsActivePanel]}
+            isGridVisible={isGridVisible}
+            onRender={renderSpectrum}
+          />
+        )}
+      </div>
+
+      <DraggableFullscreenControls>
+        <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => handleSchemeSwitch('QPSK')}
+              className={`px-2 py-0.5 rounded border cursor-pointer ${
+                params.scheme === 'QPSK'
+                  ? 'bg-[#C85A32] text-white border-[#C85A32] font-bold'
+                  : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+              }`}
+            >
+              QPSK
+            </button>
+            <button
+              type="button"
+              onClick={() => setParams((p) => ({ ...p, scheme: 'M-QAM', qamOrder: 16 }))}
+              className={`px-2 py-0.5 rounded border cursor-pointer ${
+                params.scheme === 'M-QAM' && sim.orderM === 16
+                  ? 'bg-[#C85A32] text-white border-[#C85A32] font-bold'
+                  : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+              }`}
+            >
+              16-QAM
+            </button>
+            <button
+              type="button"
+              onClick={() => setParams((p) => ({ ...p, scheme: 'M-QAM', qamOrder: 64 }))}
+              className={`px-2 py-0.5 rounded border cursor-pointer ${
+                params.scheme === 'M-QAM' && sim.orderM === 64
+                  ? 'bg-[#C85A32] text-white border-[#C85A32] font-bold'
+                  : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+              }`}
+            >
+              64-QAM
+            </button>
+          </div>
+
+          <label className="flex items-center gap-1.5">
+            <span className="text-[#585651]">SNR</span>
+            <input
+              type="range"
+              min={4}
+              max={28}
+              step={0.5}
+              value={params.snrDb}
+              onChange={(e) => setParams((p) => ({ ...p, snrDb: parseFloat(e.target.value) }))}
+              className="w-20 accent-[#059669] cursor-pointer"
+            />
+            <span className="font-bold text-[#059669] tabular-nums">{params.snrDb.toFixed(1)}dB</span>
+          </label>
+
+          <div className="flex items-center gap-1.5 ml-auto">
+            <button
+              type="button"
+              onClick={() => setIsFsExtraOpen((v) => !v)}
+              className="px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[#1A1917] font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>More</span>
+              {isFsExtraOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlaybackState((p) => (p === 'playing' ? 'paused' : 'playing'))}
+              className="px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[#1A1917] font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              {playbackState === 'playing' ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              <span>{playbackState === 'playing' ? 'Pause' : 'Play'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsGridVisible((v) => !v)}
+              className="px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-[#F3F2EC] text-[#1A1917] flex items-center gap-1 cursor-pointer"
+            >
+              <Grid className="w-3 h-3" />
+              <span>Grid</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(false)}
+              className="px-2.5 py-1 bg-[#1A1917] text-white rounded font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <Minimize2 className="w-3 h-3" />
+              <span>Exit</span>
+            </button>
+          </div>
+        </div>
+
+        {isFsExtraOpen && (
+          <div className="mt-2 pt-2 border-t border-[#E6E4DD] flex flex-wrap items-center gap-4 text-[11px] font-mono">
+            <label className="flex items-center gap-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={params.grayCoded}
+                onChange={(e) => setParams((p) => ({ ...p, grayCoded: e.target.checked }))}
+                className="accent-[#C85A32]"
+              />
+              <span>Gray Code</span>
+            </label>
+            <label className="flex items-center gap-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={params.equalEsComparison}
+                onChange={(e) => setParams((p) => ({ ...p, equalEsComparison: e.target.checked }))}
+                className="accent-[#2563EB]"
+              />
+              <span>Equal-E_s Ref</span>
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="text-[#585651]">R_s</span>
+              <input
+                type="range"
+                min={0.5}
+                max={4.0}
+                step={0.5}
+                value={params.symbolRateHz}
+                onChange={(e) => setParams((p) => ({ ...p, symbolRateHz: parseFloat(e.target.value) }))}
+                className="w-20 accent-[#C85A32]"
+              />
+              <span>{params.symbolRateHz.toFixed(1)}</span>
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="text-[#585651]">α</span>
+              <input
+                type="range"
+                min={0.05}
+                max={1.0}
+                step={0.05}
+                value={params.rollOffAlpha}
+                onChange={(e) => setParams((p) => ({ ...p, rollOffAlpha: parseFloat(e.target.value) }))}
+                className="w-20 accent-[#2563EB]"
+              />
+              <span>{params.rollOffAlpha.toFixed(2)}</span>
+            </label>
+            <button
+              type="button"
+              onClick={handleResetParameters}
+              className="ml-auto px-2 py-0.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          </div>
+        )}
+      </DraggableFullscreenControls>
+    </div>
+  );
+
+  const formula =
+    sim.orderM === 4
+      ? `a_k = \\frac{\\pm 1 \\pm j}{\\sqrt{2}}, \\quad s(t) = I(t)\\cos(2\\pi f_c t) - Q(t)\\sin(2\\pi f_c t), \\quad d_{\\min} = \\sqrt{2}`
+      : `I_k, Q_k \\in \\frac{\\{\\pm 1, \\pm 3, \\dots\\}}{${sim.normFactorLabel}}, \\; \\mathbb{E}[|a_k|^2]=1, \\; d_{\\min} = \\sqrt{\\frac{6E_s}{${sim.orderM}-1}} = ${sim.dMin.toFixed(3)}`;
+
+  const dynamicPrinciples = [
+    {
+      title: 'Equal-Energy Constellation Packing & d_min Contraction',
+      body: `Normalizing by 1/${sim.normFactorLabel} keeps E[|a_k|²] = 1 across QPSK, 16-QAM, and 64-QAM. Increasing M packs ${sim.bitsPerSymbol} bits into each symbol at the cost of d_min = ${sim.dMin.toFixed(
+        3
+      )} (vs. √2 for QPSK).`,
+    },
+    {
+      title: 'Gray Coding & Amplifier Linearity (PAPR)',
+      body: `With Gray coding ${
+        params.grayCoded ? 'enabled' : 'disabled'
+      }, adjacent grid errors flip ${
+        params.grayCoded ? 'only 1 bit per nearest-neighbor mistake' : 'multiple bits simultaneously'
+      }. Non-constant ${sim.orderM}-QAM envelopes exhibit PAPR = ${sim.paprDb.toFixed(
+        2
+      )} dB, requiring linear RF amplification.`,
+    },
+  ];
+
+  return (
+    <DigitalLabShell
+      subTopic={subTopic}
+      statusLabel={statusLabel}
+      statusTone={statusTone}
+      statusIcon={
+        statusTone === 'nominal' ? (
+          <CheckCircle2 className="w-3.5 h-3.5" />
+        ) : (
+          <AlertTriangle className="w-3.5 h-3.5" />
+        )
+      }
+      onNavigateHome={onNavigateHome}
+      onNavigateModule={onNavigateModule}
+      onResetParameters={handleResetParameters}
+      controlSidebar={controlSidebar}
+      workbenchContent={workbenchContent}
+      fullscreenWorkbenchContent={fullscreenWorkbenchContent}
+      playbackState={playbackState}
+      onPlay={() => setPlaybackState('playing')}
+      onPause={() => setPlaybackState('paused')}
+      onResetPlayback={() => {
+        setPlaybackState('paused');
+        animOffsetRef.current = 0;
+      }}
+      speed={speed}
+      onSpeedChange={setSpeed}
+      isGridVisible={isGridVisible}
+      onToggleGrid={() => setIsGridVisible((v) => !v)}
+      isFullscreen={isFullscreen}
+      onToggleFullscreen={setIsFullscreen}
+      hideFullscreenHeader={true}
+      isLiveSimulationReady={true}
+      analyticalFormula={formula}
+      analyticalFormulaLabel={`Module 3.8 ${sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`} Governing Relation`}
+      keyPrinciples={dynamicPrinciples}
+      toolbarTitle={`3.8 ${sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`} Lab`}
+      toolbarMeta={`m=${sim.bitsPerSymbol}b · Rb=${sim.bitRateBps.toFixed(1)}bps · η=${sim.spectralEfficiency.toFixed(2)} · d_min=${sim.dMin.toFixed(3)}`}
+    />
+  );
+};
+
+export default Module3_8_QpskQam;

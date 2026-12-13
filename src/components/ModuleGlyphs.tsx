@@ -227,6 +227,46 @@ export const ModuleGlyph: React.FC<GlyphProps> = ({ id, className = 'w-5 h-5', a
         </svg>
       );
 
+    case 'm-ary-passband':
+      // 8-PSK circle + multi-tone/level geometry
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <circle cx="12" cy="12" r="7.5" strokeOpacity="0.4" />
+          <circle cx="19.5" cy="12" r="1.4" fill={strokeColor} />
+          <circle cx="17.3" cy="6.7" r="1.4" fill={strokeColor} />
+          <circle cx="12" cy="4.5" r="1.4" fill={strokeColor} />
+          <circle cx="6.7" cy="6.7" r="1.4" fill={strokeColor} />
+          <circle cx="4.5" cy="12" r="1.4" fill={strokeColor} />
+          <circle cx="6.7" cy="17.3" r="1.4" fill={strokeColor} />
+          <circle cx="12" cy="19.5" r="1.4" fill={strokeColor} />
+          <circle cx="17.3" cy="17.3" r="1.4" fill={strokeColor} />
+        </svg>
+      );
+
+    case 'qpsk-qam':
+      // 16-QAM 4x4 square lattice
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+          <path d="M12 2.5v19M2.5 12h19" strokeOpacity="0.35" />
+          <circle cx="6" cy="6" r="1.2" fill={strokeColor} />
+          <circle cx="10" cy="6" r="1.2" fill={strokeColor} />
+          <circle cx="14" cy="6" r="1.2" fill={strokeColor} />
+          <circle cx="18" cy="6" r="1.2" fill={strokeColor} />
+          <circle cx="6" cy="10" r="1.2" fill={strokeColor} />
+          <circle cx="10" cy="10" r="1.2" fill={strokeColor} />
+          <circle cx="14" cy="10" r="1.2" fill={strokeColor} />
+          <circle cx="18" cy="10" r="1.2" fill={strokeColor} />
+          <circle cx="6" cy="14" r="1.2" fill={strokeColor} />
+          <circle cx="10" cy="14" r="1.2" fill={strokeColor} />
+          <circle cx="14" cy="14" r="1.2" fill={strokeColor} />
+          <circle cx="18" cy="14" r="1.2" fill={strokeColor} />
+          <circle cx="6" cy="18" r="1.2" fill={strokeColor} />
+          <circle cx="10" cy="18" r="1.2" fill={strokeColor} />
+          <circle cx="14" cy="18" r="1.2" fill={strokeColor} />
+          <circle cx="18" cy="18" r="1.2" fill={strokeColor} />
+        </svg>
+      );
+
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke={strokeColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
