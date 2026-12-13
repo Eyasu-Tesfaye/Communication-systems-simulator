@@ -7,6 +7,7 @@ import {
   Grid,
   Minimize2,
   RotateCcw,
+  Info,
 } from 'lucide-react';
 import { DIGITAL_MODULES } from '../../data/modules';
 import { DigitalLabShell } from './DigitalLabShell';
@@ -19,6 +20,7 @@ import {
 } from './types';
 import { PlaybackState } from '../../components/SimulationToolbar';
 import { DraggableFullscreenControls } from '../../components/DraggableFullscreenControls';
+import { MathView } from '../../components/MathView';
 import { useTheme, getCanvasTheme, CanvasThemePalette } from '../../context/ThemeContext';
 
 const WINDOW_DURATION_SEC = 1.0;
@@ -199,6 +201,12 @@ interface QuantizerPlotCanvasProps {
     canvasWidth?: number,
     canvasHeight?: number
   ) => void;
+  onPointerClick?: (
+    normX: number,
+    normY: number,
+    canvasWidth: number,
+    canvasHeight: number
+  ) => void;
   onRenderCanvas: (
     ctx: CanvasRenderingContext2D,
     width: number,
@@ -207,6 +215,7 @@ interface QuantizerPlotCanvasProps {
     isDark: boolean
   ) => void;
   footerLegend?: React.ReactNode;
+  caption?: React.ReactNode;
 }
 
 const QuantizerPlotCanvas: React.FC<QuantizerPlotCanvasProps> = ({
@@ -219,8 +228,10 @@ const QuantizerPlotCanvas: React.FC<QuantizerPlotCanvasProps> = ({
   isGridVisible = true,
   registerLivePainter,
   onPointerHover,
+  onPointerClick,
   onRenderCanvas,
   footerLegend,
+  caption,
 }) => {
   const { isDark } = useTheme();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -306,6 +317,15 @@ const QuantizerPlotCanvas: React.FC<QuantizerPlotCanvasProps> = ({
     if (onPointerHover) onPointerHover(null, null);
   };
 
+  const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!onPointerClick) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    onPointerClick(normX, normY, rect.width, rect.height);
+  };
+
   return (
     <div className="bg-white rounded-lg border border-[#E6E4DD] p-3 sm:p-4 shadow-xs flex flex-col gap-2 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD]">
@@ -331,8 +351,9 @@ const QuantizerPlotCanvas: React.FC<QuantizerPlotCanvasProps> = ({
           ref={canvasRef}
           onPointerMove={onPointerHover ? handlePointerMove : undefined}
           onPointerLeave={onPointerHover ? handlePointerLeave : undefined}
+          onClick={onPointerClick ? handleClick : undefined}
           className={`absolute inset-0 w-full h-full block ${
-            onPointerHover ? 'cursor-crosshair touch-none' : ''
+            onPointerHover || onPointerClick ? 'cursor-crosshair touch-none' : ''
           }`}
           aria-label={ariaLabel}
         />
@@ -341,6 +362,12 @@ const QuantizerPlotCanvas: React.FC<QuantizerPlotCanvasProps> = ({
       {footerLegend && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#75736E]">
           {footerLegend}
+        </div>
+      )}
+
+      {caption && (
+        <div className="text-[11px] text-[#585651] leading-snug pt-1 border-t border-[#E6E4DD]/70">
+          {caption}
         </div>
       )}
     </div>
@@ -357,6 +384,7 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
 }) => {
   const subTopic = DIGITAL_MODULES[2];
   const [params, setParams] = useState<QuantizationPcmParams>(DEFAULT_QUANTIZATION_PCM_PARAMS);
+  const [channelCount, setChannelCount] = useState<number>(1);
   const [showUniformRef, setShowUniformRef] = useState<boolean>(true);
   const [playbackState, setPlaybackState] = useState<PlaybackState>('paused');
   const [speed, setSpeed] = useState<string>('1×');
@@ -366,7 +394,12 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
   // Interactive inspection state
   const [hoveredWaveSampleIdx, setHoveredWaveSampleIdx] = useState<number | null>(null);
   const [hoveredTransferInputV, setHoveredTransferInputV] = useState<number | null>(null);
-  const [selectedTableSampleIdx, setSelectedTableSampleIdx] = useState<number | null>(null);
+  const [pinnedTransferInputV, setPinnedTransferInputV] = useState<number | null>(null);
+  const [hoveredTableSampleIdx, setHoveredTableSampleIdx] = useState<number | null>(null);
+  const [selectedTableSampleIdx, setSelectedTableSampleIdx] = useState<number | null>(0);
+  const [lastChangeNote, setLastChangeNote] = useState<string>(
+    'Adjust any quantizer, companding, or signal control to see how step size, SQNR, and PCM bit rate respond.'
+  );
   const [phaseDisplayTick, setPhaseDisplayTick] = useState<number>(0);
 
   // Live animation refs
@@ -453,6 +486,15 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
     const minStepV = bins[innerIndex]?.stepWidth ?? deltaV;
     const maxStepV = bins[levelsL - 1]?.stepWidth ?? deltaV;
 
+    // Count reconstruction levels inside the low-amplitude zone |x| <= 0.25 * Vmax
+    const lowZoneThresholdV = 0.25 * params.inputRangeV;
+    const lowZoneLevelsActive = bins.filter(
+      (b) => Math.abs(b.xRec) <= lowZoneThresholdV + 1e-9
+    ).length;
+    const lowZoneLevelsUniform = uniformBins.filter(
+      (b) => Math.abs(b.xRec) <= lowZoneThresholdV + 1e-9
+    ).length;
+
     // Dense 1024-point phase-averaged empirical SQNR evaluation over 1 sinusoid cycle
     const N_DENSE = 1024;
     let sumSigSq = 0;
@@ -510,7 +552,11 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
       fullScaleSqnrDb + 20 * Math.log10(Math.max(1e-4, loadingRatio));
 
     const rmsErrorV = Math.sqrt(sumErrSqActive / N_DENSE);
-    const pcmBitRateBps = params.bitDepthNq * params.sampleRateHz;
+    const maxGranularErrorV = deltaV / 2;
+    const theoreticalUniformRmsErrorV = deltaV / Math.sqrt(12);
+    const bitsPerFrame = params.bitDepthNq * channelCount;
+    const pcmBitRateBps = params.sampleRateHz * bitsPerFrame;
+    const pcmBitRateKbps = pcmBitRateBps / 1000;
     const bitDurationMs = 1000 / Math.max(1, pcmBitRateBps);
     const samplePeriodMs = 1000 / Math.max(1, params.sampleRateHz);
     const minChannelBwHz = pcmBitRateBps / 2;
@@ -522,8 +568,13 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
       deltaV,
       minStepV,
       maxStepV,
+      lowZoneThresholdV,
+      lowZoneLevelsActive,
+      lowZoneLevelsUniform,
       bins,
       uniformBins,
+      sigPower,
+      noisePowerActive,
       fullScaleSqnrDb,
       theoreticalLoadedSqnrDb,
       measuredSqnrDb,
@@ -531,14 +582,18 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
       compandingGainDb,
       rmsErrorV,
       peakErrorV,
+      maxGranularErrorV,
+      theoreticalUniformRmsErrorV,
+      bitsPerFrame,
       pcmBitRateBps,
+      pcmBitRateKbps,
       bitDurationMs,
       samplePeriodMs,
       minChannelBwHz,
       isOverloaded,
       overloadPct,
     };
-  }, [params]);
+  }, [params, channelCount]);
 
   // Sample sequence in the 1.0 s window (synchronized with animTimeRef)
   const sampleStream = useMemo(() => {
@@ -562,17 +617,17 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params, phaseDisplayTick]);
 
-  // Active highlighted sample (hover on waveform > table click/hover > sample #1)
+  // Active highlighted sample (waveform hover > table hover > pinned selection > sample #0)
   const activeSampleIdx =
     hoveredWaveSampleIdx !== null
       ? hoveredWaveSampleIdx
+      : hoveredTableSampleIdx !== null
+      ? hoveredTableSampleIdx
       : selectedTableSampleIdx !== null
       ? selectedTableSampleIdx
-      : null;
+      : 0;
   const highlightedSample =
-    activeSampleIdx !== null && sampleStream[activeSampleIdx]
-      ? sampleStream[activeSampleIdx]
-      : sampleStream[1] ?? sampleStream[0];
+    sampleStream[activeSampleIdx] ?? sampleStream[0];
 
   const handlePause = useCallback(() => {
     setPlaybackState('paused');
@@ -582,10 +637,16 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
   const handleReset = useCallback(() => {
     animTimeRef.current = 0;
     setParams(DEFAULT_QUANTIZATION_PCM_PARAMS);
+    setChannelCount(1);
     setShowUniformRef(true);
     setHoveredWaveSampleIdx(null);
     setHoveredTransferInputV(null);
-    setSelectedTableSampleIdx(null);
+    setPinnedTransferInputV(null);
+    setHoveredTableSampleIdx(null);
+    setSelectedTableSampleIdx(0);
+    setLastChangeNote(
+      'Reset to 3-bit uniform mid-tread PCM. Hover the plots or select a sample to inspect quantization.'
+    );
     setPlaybackState('paused');
     setPhaseDisplayTick((t) => t + 1);
   }, []);
@@ -600,7 +661,9 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
     animTimeRef.current = 0;
     setHoveredWaveSampleIdx(null);
     setHoveredTransferInputV(null);
-    setSelectedTableSampleIdx(null);
+    setPinnedTransferInputV(null);
+    setHoveredTableSampleIdx(null);
+    setSelectedTableSampleIdx(0);
     setPhaseDisplayTick((t) => t + 1);
 
     if (preset === 'full-scale') {
@@ -614,6 +677,9 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
         treadMode: 'mid-tread',
         sampleRateHz: 20,
       });
+      setLastChangeNote(
+        'Full-Scale preset: Am matches ±Vmax with uniform steps; peak utilization maximizes SQNR without clipping.'
+      );
     } else if (preset === 'companded-low') {
       setParams({
         ...DEFAULT_QUANTIZATION_PCM_PARAMS,
@@ -626,6 +692,9 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
         compandingParam: 255,
         sampleRateHz: 20,
       });
+      setLastChangeNote(
+        'μ-Law Low preset: A weak 0.3 V signal uses dense steps near 0 V, boosting SQNR far above uniform quantization.'
+      );
     } else {
       setParams({
         ...DEFAULT_QUANTIZATION_PCM_PARAMS,
@@ -637,6 +706,9 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
         treadMode: 'mid-tread',
         sampleRateHz: 20,
       });
+      setLastChangeNote(
+        'Overload preset: Signal peak (2.9 V) exceeds ±2.0 V rails, clipping peaks and dropping SQNR sharply.'
+      );
     }
   };
 
@@ -745,24 +817,87 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
         ctx.globalAlpha = 1;
       }
 
-      // Decision-threshold tick marks on X axis (when L <= 32) to show companding bin density
+      // Decision boundaries & reconstruction level guides (when L <= 32)
       if (bins.length <= 32) {
+        // Subtle vertical dashed decision boundaries across plot area
+        ctx.strokeStyle = palette.gridMajor;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 0.85;
+        ctx.setLineDash([2, 3]);
+        for (let k = 1; k < bins.length; k++) {
+          const tx = mapX(bins[k].xLow);
+          ctx.beginPath();
+          ctx.moveTo(tx, oy - half);
+          ctx.lineTo(tx, oy + half);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+
+        // X-axis decision-threshold ticks & Y-axis quantization-level ticks
         ctx.strokeStyle = palette.terracotta;
-        ctx.globalAlpha = 0.65;
-        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1.1;
         for (let k = 0; k < bins.length; k++) {
           const tx = mapX(bins[k].xLow);
           ctx.beginPath();
-          ctx.moveTo(tx, oy - 3);
-          ctx.lineTo(tx, oy + 3);
+          ctx.moveTo(tx, oy - 3.5);
+          ctx.lineTo(tx, oy + 3.5);
+          ctx.stroke();
+
+          const ly = mapY(bins[k].xRec);
+          ctx.beginPath();
+          ctx.moveTo(ox - 3.5, ly);
+          ctx.lineTo(ox + 3.5, ly);
           ctx.stroke();
         }
         const txLast = mapX(bins[bins.length - 1].xHigh);
         ctx.beginPath();
-        ctx.moveTo(txLast, oy - 3);
-        ctx.lineTo(txLast, oy + 3);
+        ctx.moveTo(txLast, oy - 3.5);
+        ctx.lineTo(txLast, oy + 3.5);
         ctx.stroke();
         ctx.globalAlpha = 1;
+      }
+
+      // Active probe value (transfer hover > pinned probe > active waveform/table sample)
+      let probeX: number | null = hoveredTransferInputV ?? pinnedTransferInputV;
+      let probeLabelPrefix = pinnedTransferInputV !== null && hoveredTransferInputV === null ? 'Pinned' : 'Probe';
+      if (probeX === null) {
+        const dt = 1 / p.sampleRateHz;
+        const idx =
+          hoveredWaveSampleIdx !== null
+            ? hoveredWaveSampleIdx
+            : hoveredTableSampleIdx !== null
+            ? hoveredTableSampleIdx
+            : selectedTableSampleIdx !== null
+            ? selectedTableSampleIdx
+            : 0;
+        const t = idx * dt;
+        probeX = p.signalAmpV * Math.sin(2 * Math.PI * p.signalFreqHz * (t + animTimeRef.current));
+        probeLabelPrefix = `#${idx}`;
+      }
+
+      const qProbe =
+        probeX !== null
+          ? evaluateQuantizer(
+              probeX,
+              vmax,
+              p.bitDepthNq,
+              p.quantizerLaw,
+              p.treadMode,
+              p.compandingParam
+            )
+          : null;
+
+      // Highlight active quantization bin [xLow, xHigh) before staircase stroke
+      if (qProbe) {
+        const activeBin = bins[qProbe.codeIndex];
+        if (activeBin) {
+          const bx0 = mapX(activeBin.xLow);
+          const bx1 = mapX(activeBin.xHigh);
+          ctx.fillStyle = palette.terracottaSoft;
+          ctx.fillRect(bx0, oy - half, Math.max(1.5, bx1 - bx0), half * 2);
+        }
       }
 
       // Exact Active Quantizer Staircase Q(x)
@@ -798,37 +933,49 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
       ctx.fillText(`-${vmax.toFixed(1)}`, ox - half - 5, mapY(-vmax) + 3);
       ctx.fillText('Q(x)', ox - 5, oy - half + 9);
 
-      // Origin indicator for Mid-Tread vs Mid-Rise
-      ctx.fillStyle = p.treadMode === 'mid-tread' ? palette.emerald : palette.amber;
-      ctx.beginPath();
-      ctx.arc(ox, oy, 3, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Interactive operating point: transfer hover takes priority, else live/hovered waveform sample
-      let probeX: number | null = hoveredTransferInputV;
-      let probeLabelPrefix = 'Probe';
-      if (probeX === null) {
-        const dt = 1 / p.sampleRateHz;
-        const idx =
-          hoveredWaveSampleIdx !== null
-            ? hoveredWaveSampleIdx
-            : selectedTableSampleIdx !== null
-            ? selectedTableSampleIdx
-            : 1;
-        const t = idx * dt;
-        probeX = p.signalAmpV * Math.sin(2 * Math.PI * p.signalFreqHz * (t + animTimeRef.current));
-        probeLabelPrefix = `#${idx}`;
+      // Clear origin callout for Mid-Tread (0 V level) vs Mid-Rise (0 V decision boundary)
+      if (p.treadMode === 'mid-tread') {
+        const zeroBin = bins[Math.floor(bins.length / 2)];
+        if (zeroBin) {
+          ctx.strokeStyle = palette.emerald;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(mapX(zeroBin.xLow), oy);
+          ctx.lineTo(mapX(zeroBin.xHigh), oy);
+          ctx.stroke();
+        }
+        ctx.fillStyle = palette.emerald;
+        ctx.beginPath();
+        ctx.arc(ox, oy, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = '9px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('0V tread', ox + 6, oy + 12);
+      } else {
+        const lowerZero = bins[bins.length / 2 - 1];
+        const upperZero = bins[bins.length / 2];
+        if (lowerZero && upperZero) {
+          ctx.strokeStyle = palette.amber;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(ox, mapY(lowerZero.xRec));
+          ctx.lineTo(ox, mapY(upperZero.xRec));
+          ctx.stroke();
+        }
+        ctx.fillStyle = palette.halo;
+        ctx.strokeStyle = palette.amber;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(ox, oy, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = palette.amber;
+        ctx.font = '9px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('0V riser', ox + 6, oy + 12);
       }
 
-      if (probeX !== null) {
-        const qProbe = evaluateQuantizer(
-          probeX,
-          vmax,
-          p.bitDepthNq,
-          p.quantizerLaw,
-          p.treadMode,
-          p.compandingParam
-        );
+      if (probeX !== null && qProbe) {
         const px = mapX(Math.max(-xSpan, Math.min(xSpan, probeX)));
         const pyQ = mapY(qProbe.xQuantized);
         const pyIdeal = mapY(Math.max(-xSpan, Math.min(xSpan, probeX)));
@@ -851,6 +998,12 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
         ctx.moveTo(px, pyIdeal);
         ctx.lineTo(px, pyQ);
         ctx.stroke();
+
+        // Active reconstruction level marker on Y-axis
+        ctx.fillStyle = palette.terracotta;
+        ctx.beginPath();
+        ctx.arc(ox, pyQ, 3, 0, Math.PI * 2);
+        ctx.fill();
 
         // Operating point dot on staircase
         ctx.fillStyle = qProbe.isOverloaded ? palette.red : palette.terracotta;
@@ -877,7 +1030,14 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
         ctx.fillText(badgeText, 14, 18);
       }
     },
-    [showUniformRef, hoveredTransferInputV, hoveredWaveSampleIdx, selectedTableSampleIdx]
+    [
+      showUniformRef,
+      hoveredTransferInputV,
+      pinnedTransferInputV,
+      hoveredWaveSampleIdx,
+      hoveredTableSampleIdx,
+      selectedTableSampleIdx,
+    ]
   );
 
   // ==========================================================================
@@ -1011,7 +1171,9 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
         const sy = sigMid - s.xQuantized * scaleSigY;
         const isHighlighted =
           hoveredWaveSampleIdx === n ||
-          (hoveredWaveSampleIdx === null && selectedTableSampleIdx === n);
+          (hoveredWaveSampleIdx === null &&
+            (hoveredTableSampleIdx === n ||
+              (hoveredTableSampleIdx === null && selectedTableSampleIdx === n)));
 
         ctx.fillStyle = s.isOverloaded ? palette.red : palette.terracotta;
         ctx.strokeStyle = palette.halo;
@@ -1082,6 +1244,8 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
       const inspectIdx =
         hoveredWaveSampleIdx !== null
           ? hoveredWaveSampleIdx
+          : hoveredTableSampleIdx !== null
+          ? hoveredTableSampleIdx
           : selectedTableSampleIdx !== null
           ? selectedTableSampleIdx
           : null;
@@ -1134,16 +1298,342 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
       ctx.fillText('0.5s', padL + plotW / 2, h - 4);
       ctx.fillText('1.0s', padL + plotW, h - 4);
     },
-    [hoveredWaveSampleIdx, selectedTableSampleIdx]
+    [hoveredWaveSampleIdx, hoveredTableSampleIdx, selectedTableSampleIdx]
   );
 
-  // Pointer hover handlers mapping normalized canvas coordinates back to sample index / input V
-  const handleTransferHover = useCallback(
-    (normX: number | null, _normY: number | null, canvasWidth?: number, canvasHeight?: number) => {
-      if (normX === null || !canvasWidth || !canvasHeight) {
-        setHoveredTransferInputV(null);
-        return;
+  // ==========================================================================
+  // Uniform vs. Companded Level Distribution Painter
+  // ==========================================================================
+  const renderLevelComparison = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      w: number,
+      h: number,
+      palette: CanvasThemePalette
+    ) => {
+      const p = paramsRef.current;
+      const vmax = p.inputRangeV;
+      const padL = 78;
+      const padR = 16;
+      const padT = 20;
+      const padB = 26;
+      const plotW = Math.max(60, w - padL - padR);
+      const mapX = (v: number) => padL + ((v + vmax) / (2 * vmax)) * plotW;
+
+      const uniformBins = buildQuantizerBins(vmax, p.bitDepthNq, 'uniform', p.treadMode, 255);
+      const activeBins = buildQuantizerBins(
+        vmax,
+        p.bitDepthNq,
+        p.quantizerLaw,
+        p.treadMode,
+        p.compandingParam
+      );
+
+      const bandH = Math.max(30, (h - padT - padB - 28) / 2);
+      const row1Y = padT + 14;
+      const row2Y = row1Y + bandH + 18;
+
+      // Low-amplitude highlight zone [-0.25*Vmax, +0.25*Vmax]
+      const lowLeft = mapX(-0.25 * vmax);
+      const lowRight = mapX(0.25 * vmax);
+      ctx.fillStyle = 'rgba(5, 150, 105, 0.09)';
+      ctx.fillRect(lowLeft, row1Y - 6, lowRight - lowLeft, bandH * 2 + 30);
+      ctx.strokeStyle = palette.emerald;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(lowLeft, row1Y - 6);
+      ctx.lineTo(lowLeft, row2Y + bandH + 4);
+      ctx.moveTo(lowRight, row1Y - 6);
+      ctx.lineTo(lowRight, row2Y + bandH + 4);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = palette.emerald;
+      ctx.font = '9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `Low-Amp Zone (±${(0.25 * vmax).toFixed(2)}V)`,
+        (lowLeft + lowRight) / 2,
+        row1Y - 10
+      );
+
+      // Helper to draw one quantizer ruler
+      const drawRuler = (
+        bins: QuantizerBin[],
+        yTop: number,
+        label: string,
+        subLabel: string,
+        accentColor: string,
+        softFillA: string,
+        softFillB: string
+      ) => {
+        ctx.fillStyle = palette.ink;
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(label, padL - 8, yTop + bandH / 2 - 2);
+        ctx.fillStyle = palette.inkMuted;
+        ctx.font = '9px "JetBrains Mono", monospace';
+        ctx.fillText(subLabel, padL - 8, yTop + bandH / 2 + 10);
+
+        // Draw bin bands & decision boundaries
+        for (let k = 0; k < bins.length; k++) {
+          const b = bins[k];
+          const x0 = mapX(b.xLow);
+          const x1 = mapX(b.xHigh);
+          if (bins.length <= 64) {
+            ctx.fillStyle = k % 2 === 0 ? softFillA : softFillB;
+            ctx.fillRect(x0, yTop, Math.max(0.8, x1 - x0), bandH);
+          }
+
+          // Decision boundary line
+          ctx.strokeStyle = accentColor;
+          ctx.globalAlpha = bins.length <= 32 ? 0.65 : 0.3;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x0, yTop);
+          ctx.lineTo(x0, yTop + bandH);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+
+          // Reconstruction level marker
+          if (bins.length <= 32) {
+            const rx = mapX(b.xRec);
+            ctx.fillStyle = accentColor;
+            ctx.beginPath();
+            ctx.arc(rx, yTop + bandH / 2, 2.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Outer border
+        ctx.strokeStyle = palette.gridMajor;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(padL, yTop, plotW, bandH);
+      };
+
+      const lowUniformCount = uniformBins.filter(
+        (b) => Math.abs(b.xRec) <= 0.25 * vmax + 1e-9
+      ).length;
+      const lowActiveCount = activeBins.filter(
+        (b) => Math.abs(b.xRec) <= 0.25 * vmax + 1e-9
+      ).length;
+
+      drawRuler(
+        uniformBins,
+        row1Y,
+        'Uniform',
+        `${lowUniformCount}/${uniformBins.length} low`,
+        palette.slateBlue,
+        'rgba(59, 103, 128, 0.08)',
+        'rgba(59, 103, 128, 0.02)'
+      );
+
+      const activeLawLabel =
+        p.quantizerLaw === 'mu-law'
+          ? `μ-Law (${p.compandingParam.toFixed(0)})`
+          : p.quantizerLaw === 'a-law'
+          ? `A-Law (${p.compandingParam.toFixed(1)})`
+          : 'Uniform';
+
+      drawRuler(
+        activeBins,
+        row2Y,
+        activeLawLabel,
+        `${lowActiveCount}/${activeBins.length} low`,
+        palette.terracotta,
+        'rgba(200, 90, 50, 0.14)',
+        'rgba(200, 90, 50, 0.03)'
+      );
+
+      // Signal Peak Bracket [-Am, +Am]
+      const clampedAmp = Math.min(vmax, p.signalAmpV);
+      const ampL = mapX(-clampedAmp);
+      const ampR = mapX(clampedAmp);
+      const bracketY = row2Y + bandH + 8;
+      ctx.strokeStyle = p.signalAmpV > vmax ? palette.red : palette.blue;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ampL, bracketY - 3);
+      ctx.lineTo(ampL, bracketY);
+      ctx.lineTo(ampR, bracketY);
+      ctx.lineTo(ampR, bracketY - 3);
+      ctx.stroke();
+
+      // Axis labels
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`-${vmax.toFixed(1)}V`, padL, h - 5);
+      ctx.textAlign = 'center';
+      ctx.fillText('0V', mapX(0), h - 5);
+      ctx.fillStyle = p.signalAmpV > vmax ? palette.red : palette.blue;
+      ctx.fillText(
+        p.signalAmpV > vmax
+          ? `Signal ±${p.signalAmpV.toFixed(1)}V (clipped at ±${vmax.toFixed(1)}V)`
+          : `Active Signal Span ±${p.signalAmpV.toFixed(1)}V`,
+        (ampL + ampR) / 2,
+        bracketY + 11
+      );
+      ctx.fillStyle = palette.inkMuted;
+      ctx.textAlign = 'right';
+      ctx.fillText(`+${vmax.toFixed(1)}V`, padL + plotW, h - 5);
+    },
+    []
+  );
+
+  // ==========================================================================
+  // 4-Stage Companding Signal Chain Painter: x(t) -> F(x) -> Q_u[y] -> F^-1
+  // ==========================================================================
+  const renderCompandingChain = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      w: number,
+      h: number,
+      palette: CanvasThemePalette
+    ) => {
+      const p = paramsRef.current;
+      const tOffset = animTimeRef.current;
+      const vmax = p.inputRangeV;
+      const levelsL = Math.pow(2, p.bitDepthNq);
+
+      const padL = 38;
+      const padR = 14;
+      const padT = 20;
+      const padB = 20;
+      const plotW = Math.max(40, w - padL - padR);
+      const plotH = Math.max(50, h - padT - padB);
+      const midY = padT + plotH / 2;
+      const maxNorm = Math.max(1.0, p.signalAmpV / vmax) * 1.08;
+      const scaleY = (plotH / 2 - 4) / maxNorm;
+
+      // Normalized ±1.0 full-scale rails
+      ctx.strokeStyle = palette.gridMajor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, midY - scaleY);
+      ctx.lineTo(w - padR, midY - scaleY);
+      ctx.moveTo(padL, midY + scaleY);
+      ctx.lineTo(w - padR, midY + scaleY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Zero axis
+      ctx.strokeStyle = palette.axisMuted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, midY);
+      ctx.lineTo(w - padR, midY);
+      ctx.stroke();
+
+      const steps = 200;
+
+      // 1) Original normalized signal u(t) = x(t)/Vmax
+      ctx.strokeStyle = palette.blue;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * WINDOW_DURATION_SEC;
+        const u = (p.signalAmpV * Math.sin(2 * Math.PI * p.signalFreqHz * (t + tOffset))) / vmax;
+        const px = padL + (t / WINDOW_DURATION_SEC) * plotW;
+        const py = midY - u * scaleY;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
       }
+      ctx.stroke();
+
+      // 2) Compressed signal y(t) = F(u_clipped(t)) (when companded)
+      if (p.quantizerLaw !== 'uniform') {
+        ctx.strokeStyle = palette.amber;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const t = (i / steps) * WINDOW_DURATION_SEC;
+          const u =
+            (p.signalAmpV * Math.sin(2 * Math.PI * p.signalFreqHz * (t + tOffset))) / vmax;
+          const yComp = compressNormalized(u, p.quantizerLaw, p.compandingParam);
+          const px = padL + (t / WINDOW_DURATION_SEC) * plotW;
+          const py = midY - yComp * scaleY;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+
+      // Sampled 3) Uniformly quantized compressed Q_u[y] & 4) Expanded output x_hat / Vmax
+      const dt = 1 / p.sampleRateHz;
+      const nCount = Math.floor(WINDOW_DURATION_SEC * p.sampleRateHz) + 1;
+      const chainSamples = Array.from({ length: nCount }, (_, n) => {
+        const t = n * dt;
+        const u = (p.signalAmpV * Math.sin(2 * Math.PI * p.signalFreqHz * (t + tOffset))) / vmax;
+        const yComp = compressNormalized(u, p.quantizerLaw, p.compandingParam);
+        const { yQuantized } = quantizeNormalizedValue(yComp, levelsL, p.treadMode);
+        const xExp = expandNormalized(yQuantized, p.quantizerLaw, p.compandingParam);
+        return { t, yQuantized, xExp };
+      });
+
+      if (p.quantizerLaw !== 'uniform') {
+        ctx.strokeStyle = palette.slateBlue;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 2]);
+        ctx.beginPath();
+        for (let n = 0; n < chainSamples.length; n++) {
+          const s = chainSamples[n];
+          const x0 = padL + (s.t / WINDOW_DURATION_SEC) * plotW;
+          const x1 = Math.min(w - padR, padL + ((s.t + dt) / WINDOW_DURATION_SEC) * plotW);
+          const py = midY - s.yQuantized * scaleY;
+          if (n === 0) ctx.moveTo(x0, py);
+          else ctx.lineTo(x0, py);
+          if (x1 > x0) ctx.lineTo(x1, py);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 4) Expanded recovered quantized signal x_hat(t)/Vmax
+      ctx.strokeStyle = palette.terracotta;
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      for (let n = 0; n < chainSamples.length; n++) {
+        const s = chainSamples[n];
+        const x0 = padL + (s.t / WINDOW_DURATION_SEC) * plotW;
+        const x1 = Math.min(w - padR, padL + ((s.t + dt) / WINDOW_DURATION_SEC) * plotW);
+        const py = midY - s.xExp * scaleY;
+        if (n === 0) ctx.moveTo(x0, py);
+        else ctx.lineTo(x0, py);
+        if (x1 > x0) ctx.lineTo(x1, py);
+      }
+      ctx.stroke();
+
+      // Axis labels & top note
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText('+1.0', padL - 4, midY - scaleY + 3);
+      ctx.fillText('0', padL - 4, midY + 3);
+      ctx.fillText('-1.0', padL - 4, midY + scaleY + 3);
+
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        p.quantizerLaw === 'uniform'
+          ? 'Identity F(u)=u (select μ-Law or A-Law to see compression boost)'
+          : `Compressor boosts small |u|, quantizer steps y, expander F⁻¹ restores x̂`,
+        padL,
+        13
+      );
+      ctx.textAlign = 'center';
+      ctx.fillText('0.0s', padL, h - 4);
+      ctx.fillText('0.5s', padL + plotW / 2, h - 4);
+      ctx.fillText('1.0s', padL + plotW, h - 4);
+    },
+    []
+  );
+
+  const mapTransferNormXToVoltage = useCallback(
+    (normX: number, canvasWidth: number, canvasHeight: number) => {
       const xSpan = Math.max(params.inputRangeV, params.signalAmpV);
       const padL = 42;
       const padR = 20;
@@ -1154,13 +1644,32 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
       const ox = padL + (canvasWidth - padL - padR) / 2;
       const px = normX * canvasWidth;
       const xVal = ((px - ox) / half) * xSpan;
-      if (xVal >= -xSpan && xVal <= xSpan) {
-        setHoveredTransferInputV(xVal);
-      } else {
-        setHoveredTransferInputV(null);
-      }
+      return xVal >= -xSpan && xVal <= xSpan ? xVal : null;
     },
     [params.inputRangeV, params.signalAmpV]
+  );
+
+  // Pointer hover & click handlers mapping normalized canvas coordinates back to sample index / input V
+  const handleTransferHover = useCallback(
+    (normX: number | null, _normY: number | null, canvasWidth?: number, canvasHeight?: number) => {
+      if (normX === null || !canvasWidth || !canvasHeight) {
+        setHoveredTransferInputV(null);
+        return;
+      }
+      setHoveredTransferInputV(mapTransferNormXToVoltage(normX, canvasWidth, canvasHeight));
+    },
+    [mapTransferNormXToVoltage]
+  );
+
+  const handleTransferClick = useCallback(
+    (normX: number, _normY: number, canvasWidth: number, canvasHeight: number) => {
+      const xVal = mapTransferNormXToVoltage(normX, canvasWidth, canvasHeight);
+      if (xVal === null) return;
+      setPinnedTransferInputV((prev) =>
+        prev !== null && Math.abs(prev - xVal) < 0.05 ? null : xVal
+      );
+    },
+    [mapTransferNormXToVoltage]
   );
 
   const handleWaveformHover = useCallback(
@@ -1237,9 +1746,16 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             max={8}
             step={1}
             value={params.bitDepthNq}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, bitDepthNq: parseInt(e.target.value, 10) }))
-            }
+            onChange={(e) => {
+              const nextNq = parseInt(e.target.value, 10);
+              setParams((p) => ({ ...p, bitDepthNq: nextNq }));
+              setLastChangeNote(
+                `Bit depth n_q = ${nextNq} gives L = ${Math.pow(
+                  2,
+                  nextNq
+                )} levels: each +1 bit doubles levels, halves Δ, and adds ~6.02 dB ideal SQNR.`
+              );
+            }}
             className="w-full accent-[#C85A32] cursor-pointer"
           />
         </div>
@@ -1260,9 +1776,22 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             max={5.0}
             step={0.5}
             value={params.inputRangeV}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, inputRangeV: parseFloat(e.target.value) }))
-            }
+            onChange={(e) => {
+              const nextVmax = parseFloat(e.target.value);
+              setParams((p) => ({ ...p, inputRangeV: nextVmax }));
+              setLastChangeNote(
+                nextVmax < params.signalAmpV
+                  ? `Range ±${nextVmax.toFixed(1)} V is below peak A_m = ${params.signalAmpV.toFixed(
+                      1
+                    )} V, causing overload clipping.`
+                  : `Range ±${nextVmax.toFixed(
+                      1
+                    )} V widens quantizer span (Δ = ${(
+                      (2 * nextVmax) /
+                      Math.pow(2, params.bitDepthNq)
+                    ).toFixed(3)} V) with no overload clipping.`
+              );
+            }}
             className="w-full accent-[#1A1917] cursor-pointer"
           />
         </div>
@@ -1282,13 +1811,20 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             <button
               key={law.id}
               type="button"
-              onClick={() =>
+              onClick={() => {
                 setParams((p) => ({
                   ...p,
                   quantizerLaw: law.id,
                   compandingParam: law.id === 'a-law' ? 87.6 : 255,
-                }))
-              }
+                }));
+                setLastChangeNote(
+                  law.id === 'uniform'
+                    ? 'Uniform quantization spaces all L levels equally (constant step Δ across ±V_max).'
+                    : law.id === 'mu-law'
+                    ? 'μ-Law uses smooth logarithmic compression (μ = 255), packing fine steps near 0 V to protect weak signals.'
+                    : 'A-Law uses a linear segment near 0 V (|u| < 1/A) and logarithmic curve above (A = 87.6).'
+                );
+              }}
               className={`py-1 px-1.5 rounded text-[10.5px] font-mono border transition-colors cursor-pointer ${
                 params.quantizerLaw === law.id
                   ? 'bg-[#C85A32] text-white border-[#C85A32] font-bold'
@@ -1320,9 +1856,15 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
                 max={params.quantizerLaw === 'mu-law' ? 255 : 100}
                 step={params.quantizerLaw === 'mu-law' ? 5 : 0.2}
                 value={params.compandingParam}
-                onChange={(e) =>
-                  setParams((p) => ({ ...p, compandingParam: parseFloat(e.target.value) }))
-                }
+                onChange={(e) => {
+                  const nextComp = parseFloat(e.target.value);
+                  setParams((p) => ({ ...p, compandingParam: nextComp }));
+                  setLastChangeNote(
+                    `Higher ${
+                      params.quantizerLaw === 'mu-law' ? 'μ' : 'A'
+                    } increases curvature, shrinking step size near 0 V while widening outer steps near ±V_max.`
+                  );
+                }}
                 className="w-full accent-[#C85A32] cursor-pointer"
               />
             </div>
@@ -1349,7 +1891,14 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             <button
               key={mode.id}
               type="button"
-              onClick={() => setParams((p) => ({ ...p, treadMode: mode.id }))}
+              onClick={() => {
+                setParams((p) => ({ ...p, treadMode: mode.id }));
+                setLastChangeNote(
+                  mode.id === 'mid-tread'
+                    ? 'Mid-Tread places a horizontal level at 0 V (dead-zone tread), eliminating chatter on zero-value signals.'
+                    : 'Mid-Rise places a vertical decision threshold at 0 V, splitting ±Δ/2 symmetrically around zero.'
+                );
+              }}
               className={`py-1 px-1.5 rounded text-[10.5px] font-mono border transition-colors cursor-pointer ${
                 params.treadMode === mode.id
                   ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
@@ -1385,9 +1934,21 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             max={5.5}
             step={0.1}
             value={params.signalAmpV}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, signalAmpV: parseFloat(e.target.value) }))
-            }
+            onChange={(e) => {
+              const nextAmp = parseFloat(e.target.value);
+              setParams((p) => ({ ...p, signalAmpV: nextAmp }));
+              setLastChangeNote(
+                nextAmp > params.inputRangeV
+                  ? `Overload! A_m = ${nextAmp.toFixed(1)} V exceeds ±${params.inputRangeV.toFixed(
+                      1
+                    )} V, clipping outer peaks.`
+                  : nextAmp < 0.35 * params.inputRangeV
+                  ? `Low loading (A_m = ${nextAmp.toFixed(
+                      1
+                    )} V): signal uses fewer uniform levels; companding strongly improves SQNR here.`
+                  : `Signal peak A_m = ${nextAmp.toFixed(1)} V operates cleanly inside the granular region.`
+              );
+            }}
             className="w-full accent-[#0284C7] cursor-pointer"
           />
         </div>
@@ -1408,9 +1969,15 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             max={6.0}
             step={0.5}
             value={params.signalFreqHz}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, signalFreqHz: parseFloat(e.target.value) }))
-            }
+            onChange={(e) => {
+              const nextFm = parseFloat(e.target.value);
+              setParams((p) => ({ ...p, signalFreqHz: nextFm }));
+              setLastChangeNote(
+                `Signal frequency f_m = ${nextFm.toFixed(1)} Hz (Nyquist rate 2f_m = ${(
+                  2 * nextFm
+                ).toFixed(1)} Hz vs. f_s = ${params.sampleRateHz} Hz).`
+              );
+            }}
             className="w-full accent-[#0284C7] cursor-pointer"
           />
         </div>
@@ -1435,9 +2002,44 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
               const nextFs = parseInt(e.target.value, 10);
               setParams((p) => ({ ...p, sampleRateHz: nextFs }));
               setHoveredWaveSampleIdx(null);
-              setSelectedTableSampleIdx(null);
+              setHoveredTableSampleIdx(null);
+              setSelectedTableSampleIdx(0);
+              setLastChangeNote(
+                `Sampling at f_s = ${nextFs} Hz raises PCM bit rate linearly to ${
+                  nextFs * params.bitDepthNq * channelCount
+                } bps.`
+              );
             }}
             className="w-full accent-[#059669] cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <div className="flex justify-between text-[11px] mb-0.5">
+            <label htmlFor="pcm-channels" className="text-[#585651] font-medium">
+              Channels (C)
+            </label>
+            <span className="font-mono font-bold text-[#1A1917] tabular-nums">
+              {channelCount} {channelCount === 1 ? '(Mono)' : channelCount === 2 ? '(Stereo)' : 'ch'}
+            </span>
+          </div>
+          <input
+            id="pcm-channels"
+            type="range"
+            min={1}
+            max={8}
+            step={1}
+            value={channelCount}
+            onChange={(e) => {
+              const nextC = parseInt(e.target.value, 10);
+              setChannelCount(nextC);
+              setLastChangeNote(
+                `Multiplexing C = ${nextC} channel${nextC > 1 ? 's' : ''} scales PCM bit rate to R_b = f_s × n × C = ${
+                  params.sampleRateHz * params.bitDepthNq * nextC
+                } bps.`
+              );
+            }}
+            className="w-full accent-[#1A1917] cursor-pointer"
           />
         </div>
       </div>
@@ -1467,7 +2069,7 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
         <div className="flex justify-between">
           <span className="text-[#75736E]">PCM Bit Rate R_b:</span>
           <span className="font-bold text-[#C85A32] tabular-nums">
-            {quantizerAnalysis.pcmBitRateBps} bps
+            {quantizerAnalysis.pcmBitRateBps} bps ({quantizerAnalysis.pcmBitRateKbps.toFixed(3)} kbps)
           </span>
         </div>
       </div>
@@ -1478,6 +2080,22 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
   // Shared Plots + KPI + Codeword Workbench
   // ==========================================================================
   const serialBitstreamSamples = sampleStream.slice(0, 8);
+
+  // Live Transfer Curve inspection state (for display strip beneath Q(x))
+  const activeTransferInputV =
+    hoveredTransferInputV ??
+    pinnedTransferInputV ??
+    highlightedSample?.val ??
+    0;
+  const activeTransferResult = evaluateQuantizer(
+    activeTransferInputV,
+    params.inputRangeV,
+    params.bitDepthNq,
+    params.quantizerLaw,
+    params.treadMode,
+    params.compandingParam
+  );
+  const activeTransferBin = quantizerAnalysis.bins[activeTransferResult.codeIndex];
 
   const workbenchContent = (
     <div className="space-y-3">
@@ -1543,9 +2161,16 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             {quantizerAnalysis.pcmBitRateBps} bps
           </div>
           <div className="text-[10.5px] font-mono text-[#75736E] tabular-nums mt-0.5">
-            T_b={quantizerAnalysis.bitDurationMs.toFixed(1)}ms · B_min={quantizerAnalysis.minChannelBwHz}Hz
+            {quantizerAnalysis.pcmBitRateKbps.toFixed(3)} kbps · {channelCount}ch · B_min=
+            {quantizerAnalysis.minChannelBwHz}Hz
           </div>
         </div>
+      </div>
+
+      {/* Live Parameter Feedback Strip */}
+      <div className="bg-[#FAF9F6] border border-[#E6E4DD] rounded-lg px-3 py-2 flex items-start gap-2 text-[11.5px] text-[#484642]">
+        <Info className="w-3.5 h-3.5 text-[#C85A32] shrink-0 mt-0.5" />
+        <span className="leading-snug">{lastChangeNote}</span>
       </div>
 
       {/* Transfer Curve + Sampled Waveform & Error Plot */}
@@ -1559,13 +2184,16 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             params,
             showUniformRef,
             hoveredTransferInputV,
+            pinnedTransferInputV,
             hoveredWaveSampleIdx,
+            hoveredTableSampleIdx,
             selectedTableSampleIdx,
             phaseDisplayTick,
           ]}
           isGridVisible={isGridVisible}
           registerLivePainter={registerLivePainter}
           onPointerHover={handleTransferHover}
+          onPointerClick={handleTransferClick}
           onRenderCanvas={renderTransferCurve}
           footerLegend={
             <>
@@ -1578,9 +2206,62 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
                     <span className="w-2.5 h-0.5 bg-[#3B6780] inline-block" /> Uniform Ref
                   </span>
                 )}
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    className={`w-2 h-2 rounded-full inline-block ${
+                      params.treadMode === 'mid-tread' ? 'bg-[#059669]' : 'bg-[#D97706]'
+                    }`}
+                  />
+                  {params.treadMode === 'mid-tread' ? '0V Tread' : '0V Riser'}
+                </span>
               </span>
-              <span>Hover to probe any x</span>
+              <span className="flex items-center gap-2">
+                {pinnedTransferInputV !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setPinnedTransferInputV(null)}
+                    className="text-[#C85A32] hover:underline cursor-pointer font-semibold"
+                  >
+                    Clear Pin
+                  </button>
+                )}
+                <span>Hover or click to pin x</span>
+              </span>
             </>
+          }
+          caption={
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] font-mono bg-[#FAF9F6] px-2 py-1 rounded border border-[#E6E4DD] tabular-nums">
+                <span>
+                  <span className="text-[#75736E]">x=</span>
+                  <strong className="text-[#0284C7]">{activeTransferInputV.toFixed(3)}V</strong>
+                </span>
+                <span>
+                  <span className="text-[#75736E]">Q(x)=</span>
+                  <strong className="text-[#C85A32]">
+                    {activeTransferResult.xQuantized.toFixed(3)}V
+                  </strong>
+                </span>
+                <span>
+                  <span className="text-[#75736E]">k=</span>
+                  <strong className="text-[#1A1917]">{activeTransferResult.codeIndex}</strong> (
+                  <strong className="text-[#059669]">{activeTransferResult.codeword}</strong>)
+                </span>
+                {activeTransferBin && (
+                  <span>
+                    <span className="text-[#75736E]">Bin:</span> [{activeTransferBin.xLow.toFixed(2)},{' '}
+                    {activeTransferBin.xHigh.toFixed(2)}) · Δ_k={activeTransferBin.stepWidth.toFixed(3)}V
+                  </span>
+                )}
+              </div>
+              <p>
+                Vertical dashed lines mark <strong>decision boundaries</strong>; horizontal steps
+                and Y-axis ticks mark <strong>quantization levels</strong>.{' '}
+                {params.treadMode === 'mid-tread'
+                  ? 'Mid-tread puts a flat level at 0 V (quiet idle zone).'
+                  : 'Mid-rise puts a decision step at 0 V, splitting ±Δ/2 around zero.'}
+              </p>
+            </div>
           }
         />
 
@@ -1589,7 +2270,13 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
           rightMeta={`±${params.inputRangeV.toFixed(1)}V Rail · fs=${params.sampleRateHz}Hz`}
           heightClass="h-64 sm:h-72"
           ariaLabel="Quantized signal and quantization error waveform"
-          deps={[params, hoveredWaveSampleIdx, selectedTableSampleIdx, phaseDisplayTick]}
+          deps={[
+            params,
+            hoveredWaveSampleIdx,
+            hoveredTableSampleIdx,
+            selectedTableSampleIdx,
+            phaseDisplayTick,
+          ]}
           isGridVisible={isGridVisible}
           registerLivePainter={registerLivePainter}
           onPointerHover={handleWaveformHover}
@@ -1610,18 +2297,297 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
               <span>Hover sample to inspect</span>
             </>
           }
+          caption={
+            <p>
+              Sample-and-hold stairsteps <strong className="font-mono">Q[x]</strong> track{' '}
+              <strong className="font-mono">x(t)</strong>, while stem height shows{' '}
+              <strong className="font-mono">e_q[n] = Q[x] − x</strong>. Granular error stays near
+              ±Δ/2; peaks beyond ±V_max clip and spike error.
+            </p>
+          }
         />
       </div>
 
-      {/* PCM Binary Codeword Stream & Bit-Rate Breakdown */}
+      {/* Uniform vs. Companded Quantization Comparison + 4-Stage Chain */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <QuantizerPlotCanvas
+          title="Uniform vs. Companded Level Spacing"
+          rightMeta={`Low Zone: ${quantizerAnalysis.lowZoneLevelsUniform} Unif vs ${quantizerAnalysis.lowZoneLevelsActive} Active`}
+          heightClass="h-48 sm:h-52"
+          ariaLabel="Comparison of uniform equal step spacing and non-uniform companded step spacing"
+          deps={[params]}
+          isGridVisible={false}
+          onRenderCanvas={renderLevelComparison}
+          footerLegend={
+            <>
+              <span className="flex items-center gap-3 flex-wrap">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-0.5 bg-[#3B6780] inline-block" /> Uniform (Δ={quantizerAnalysis.deltaV.toFixed(3)}V)
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-0.5 bg-[#C85A32] inline-block" /> Active (Δ_min={quantizerAnalysis.minStepV.toFixed(3)}V)
+                </span>
+              </span>
+              <span>{quantizerAnalysis.levelsL} total levels</span>
+            </>
+          }
+          caption={
+            <p>
+              <strong>Uniform</strong> spacing keeps Δ constant everywhere.{' '}
+              <strong>μ-law</strong> (smooth log) and <strong>A-law</strong> (linear below{' '}
+              <span className="font-mono">1/A</span>, log above) pack more levels inside the green
+              low-amplitude band, cutting error on quiet signals.
+            </p>
+          }
+        />
+
+        <QuantizerPlotCanvas
+          title="4-Stage Companding Signal Chain"
+          rightMeta={
+            params.quantizerLaw === 'uniform'
+              ? 'x(t) → Q_u → x̂(t)'
+              : `x(t) → F(x) → Q_u[y] → F⁻¹(Q)`
+          }
+          heightClass="h-48 sm:h-52"
+          ariaLabel="Four stage companding chain showing original, compressed, quantized, and expanded signals"
+          deps={[params, phaseDisplayTick]}
+          isGridVisible={isGridVisible}
+          registerLivePainter={registerLivePainter}
+          onRenderCanvas={renderCompandingChain}
+          footerLegend={
+            <>
+              <span className="flex items-center gap-3 flex-wrap">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-0.5 bg-[#2563EB] inline-block" /> Original x/Vmax
+                </span>
+                {params.quantizerLaw !== 'uniform' && (
+                  <>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-0.5 bg-[#D97706] inline-block" /> Compressed y=F(x)
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-0.5 bg-[#3B6780] inline-block" /> Quantized Q_u[y]
+                    </span>
+                  </>
+                )}
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-0.5 bg-[#C85A32] inline-block" /> Expanded x̂/Vmax
+                </span>
+              </span>
+            </>
+          }
+          caption={
+            <p>
+              Companding boosts small inputs in <strong className="font-mono">y = F(x)</strong> so
+              they cross many uniform quantizer steps, then applies the exact inverse{' '}
+              <strong className="font-mono">F⁻¹</strong> at the receiver to restore linearity.
+            </p>
+          }
+        />
+      </div>
+
+      {/* Quantization Error & SQNR Analysis + PCM Bit-Rate Calculator */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        {/* Left: Quantization Error & SQNR Breakdown */}
+        <div className="lg:col-span-7 bg-white rounded-lg border border-[#E6E4DD] p-3.5 shadow-xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E4DD] pb-1.5">
+            <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-[#1A1917]">
+              Quantization Error &amp; SQNR Analysis
+            </h2>
+            <span className="text-[11px] font-mono text-[#75736E] tabular-nums">
+              P_sig={quantizerAnalysis.sigPower.toFixed(3)} · P_noise=
+              {quantizerAnalysis.noisePowerActive.toExponential(2)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+            <div className="p-2.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] space-y-0.5">
+              <div className="font-mono font-bold text-[#1A1917]">1. Quantization &amp; Max Error</div>
+              <p className="text-[#585651] leading-snug">
+                Error <span className="font-mono font-semibold">e_q = Q[x] − x</span> is the
+                rounding gap. Ideal uniform max granular error is{' '}
+                <span className="font-mono font-semibold text-[#059669]">
+                  Δ/2 = {quantizerAnalysis.maxGranularErrorV.toFixed(3)} V
+                </span>
+                ; observed peak is{' '}
+                <span
+                  className={`font-mono font-semibold ${
+                    quantizerAnalysis.isOverloaded ? 'text-[#DC2626]' : 'text-[#C85A32]'
+                  }`}
+                >
+                  {quantizerAnalysis.peakErrorV.toFixed(3)} V
+                </span>
+                .
+              </p>
+            </div>
+
+            <div className="p-2.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] space-y-0.5">
+              <div className="font-mono font-bold text-[#1A1917]">2. RMS Quantization Error</div>
+              <p className="text-[#585651] leading-snug">
+                Measured RMS error is{' '}
+                <span className="font-mono font-semibold text-[#C85A32]">
+                  {quantizerAnalysis.rmsErrorV.toFixed(4)} V
+                </span>
+                . For uniformly distributed error in [−Δ/2, +Δ/2], theory predicts{' '}
+                <span className="font-mono font-semibold text-[#1A1917]">
+                  Δ/√12 = {quantizerAnalysis.theoreticalUniformRmsErrorV.toFixed(4)} V
+                </span>
+                .
+              </p>
+            </div>
+
+            <div className="p-2.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] space-y-1">
+              <div className="font-mono font-bold text-[#1A1917]">3. Measured SQNR</div>
+              <div className="text-[#1A1917]">
+                <MathView math="\text{SQNR} = 10\log_{10}\!\left(\frac{P_{\text{signal}}}{P_{\text{noise}}}\right)" />
+              </div>
+              <p className="text-[#585651] leading-snug">
+                Computed directly from the actual quantized cycle:{' '}
+                <strong
+                  className={`font-mono ${
+                    quantizerAnalysis.isOverloaded ? 'text-[#DC2626]' : 'text-[#059669]'
+                  }`}
+                >
+                  {quantizerAnalysis.measuredSqnrDb.toFixed(2)} dB
+                </strong>
+                .
+              </p>
+            </div>
+
+            <div className="p-2.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] space-y-1">
+              <div className="font-mono font-bold text-[#1A1917]">4. Ideal Full-Scale Formula</div>
+              <div className="text-[#1A1917]">
+                <MathView math="\text{SQNR} \approx 6.02\,n + 1.76\text{ dB}" />
+              </div>
+              <p className="text-[#585651] leading-snug">
+                At n = {params.bitDepthNq} bits, ideal full-scale is{' '}
+                <strong className="font-mono text-[#1A1917]">
+                  {quantizerAnalysis.fullScaleSqnrDb.toFixed(2)} dB
+                </strong>{' '}
+                (loading-adjusted:{' '}
+                <span className="font-mono">
+                  {quantizerAnalysis.theoreticalLoadedSqnrDb.toFixed(1)} dB
+                </span>
+                ).
+              </p>
+            </div>
+          </div>
+
+          <div className="p-2.5 rounded border border-[#E6E4DD] bg-[#FBF4F0]/60 text-[11px] text-[#484642] leading-snug space-y-1">
+            <div className="font-mono font-bold text-[#1A1917]">
+              Why Measured ≠ Theoretical &amp; Key Assumptions of 6.02n + 1.76 dB
+            </div>
+            <p>
+              The <strong>6.02n + 1.76 dB</strong> rule assumes: (1) a{' '}
+              <strong>uniform</strong> quantizer (companding changes noise power), (2) a{' '}
+              <strong>full-scale sinusoid</strong> (A_m = V_max, crest factor 3 dB; smaller A_m
+              drops SQNR by <span className="font-mono">20 log₁₀(A_m/V_max)</span>), and (3){' '}
+              <strong>no overload</strong> with error uniformly spread across [−Δ/2, +Δ/2] (breaks
+              down at low bit depth n_q, when clipping occurs, or at the top bin of 2^n mid-tread).
+            </p>
+          </div>
+        </div>
+
+        {/* Right: Step-by-Step PCM Bit-Rate Calculator */}
+        <div className="lg:col-span-5 bg-white rounded-lg border border-[#E6E4DD] p-3.5 shadow-xs flex flex-col justify-between gap-2.5">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E4DD] pb-1.5">
+              <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-[#1A1917]">
+                PCM Bit-Rate Calculator
+              </h2>
+              <span className="text-[11px] font-mono font-semibold text-[#0284C7] tabular-nums">
+                R_b = f_s × n × C
+              </span>
+            </div>
+
+            {/* Channel Count Control */}
+            <div className="p-2.5 bg-[#FAF9F6] rounded border border-[#E6E4DD] space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono">
+                <span className="text-[#585651] font-semibold">Channels (C)</span>
+                <span className="font-bold text-[#1A1917] tabular-nums">
+                  {channelCount} {channelCount === 1 ? 'Mono' : channelCount === 2 ? 'Stereo' : 'TDM Ch'}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {[1, 2, 4, 6, 8].map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    onClick={() => {
+                      setChannelCount(ch);
+                      setLastChangeNote(
+                        `Channel count C = ${ch} scales PCM bit rate to R_b = ${params.sampleRateHz} × ${params.bitDepthNq} × ${ch} = ${
+                          params.sampleRateHz * params.bitDepthNq * ch
+                        } bps.`
+                      );
+                    }}
+                    className={`py-1 rounded text-[10.5px] font-mono border transition-colors cursor-pointer ${
+                      channelCount === ch
+                        ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                        : 'bg-white border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                    }`}
+                  >
+                    {ch}ch
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Step-by-step calculation */}
+            <div className="p-2.5 bg-[#FAF9F6] rounded border border-[#E6E4DD] space-y-1.5 text-[11px] font-mono tabular-nums">
+              <div className="flex justify-between text-[#585651]">
+                <span>1. Parameters:</span>
+                <span className="text-[#1A1917]">
+                  f_s={params.sampleRateHz}Hz, n={params.bitDepthNq}b, C={channelCount}
+                </span>
+              </div>
+              <div className="flex justify-between text-[#585651]">
+                <span>2. Bits / frame (n × C):</span>
+                <span className="text-[#1A1917] font-semibold">
+                  {params.bitDepthNq} × {channelCount} = {quantizerAnalysis.bitsPerFrame} bits
+                </span>
+              </div>
+              <div className="flex justify-between text-[#585651] pt-1 border-t border-[#E6E4DD]">
+                <span>3. R_b = f_s × n × C:</span>
+                <span className="text-[#0284C7] font-bold">
+                  {params.sampleRateHz} × {params.bitDepthNq} × {channelCount} ={' '}
+                  {quantizerAnalysis.pcmBitRateBps} bps
+                </span>
+              </div>
+              <div className="flex justify-between items-baseline pt-1">
+                <span className="text-[#75736E]">Output Rate:</span>
+                <span className="text-sm font-bold text-[#C85A32]">
+                  {quantizerAnalysis.pcmBitRateBps} bps ({quantizerAnalysis.pcmBitRateKbps.toFixed(3)}{' '}
+                  kbps)
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="text-[11px] text-[#585651] leading-snug pt-1 border-t border-[#E6E4DD]/70">
+            Each bit lasts{' '}
+            <strong className="font-mono text-[#1A1917]">
+              T_b = {quantizerAnalysis.bitDurationMs.toFixed(2)} ms
+            </strong>
+            , requiring minimum Nyquist baseband bandwidth{' '}
+            <strong className="font-mono text-[#1A1917]">
+              B_min = R_b/2 = {quantizerAnalysis.minChannelBwHz} Hz
+            </strong>
+            .
+          </div>
+        </div>
+      </div>
+
+      {/* PCM Binary Codeword Stream & Sample Inspector */}
       <div className="bg-white rounded-lg border border-[#E6E4DD] p-3.5 shadow-xs space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6E4DD] pb-1.5">
           <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-[#1A1917]">
             PCM Quantized Sample Codeword Stream
           </h2>
           <span className="text-[11px] font-mono text-[#75736E] tabular-nums">
-            R_b = {params.bitDepthNq} × {params.sampleRateHz} ={' '}
-            <strong className="text-[#0284C7]">{quantizerAnalysis.pcmBitRateBps} bps</strong> (T_s=
+            R_b = {params.sampleRateHz} × {params.bitDepthNq} × {channelCount} ={' '}
+            <strong className="text-[#0284C7]">{quantizerAnalysis.pcmBitRateBps} bps</strong> (
+            {quantizerAnalysis.pcmBitRateKbps.toFixed(3)} kbps · T_s=
             {quantizerAnalysis.samplePeriodMs.toFixed(1)} ms)
           </span>
         </div>
@@ -1650,9 +2616,52 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             );
           })}
           <span className="text-[#8A8882] ml-auto text-[10px]">
-            {params.bitDepthNq}-bit/sample · click word to pin
+            {params.bitDepthNq}-bit/sample · click word or row to inspect
           </span>
         </div>
+
+        {/* Selected Sample & Binary Codeword Inspector */}
+        {highlightedSample && (
+          <div className="p-2.5 bg-[#FBF4F0]/70 rounded border border-[#C85A32]/25 grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono tabular-nums">
+            <div>
+              <div className="text-[9.5px] uppercase text-[#75736E]">
+                Sample #{highlightedSample.n} ({(highlightedSample.t * 1000).toFixed(1)} ms)
+              </div>
+              <div className="font-bold text-[#0284C7]">
+                x = {highlightedSample.val.toFixed(3)} V
+              </div>
+            </div>
+            <div>
+              <div className="text-[9.5px] uppercase text-[#75736E]">Quantization Level</div>
+              <div className="font-bold text-[#C85A32]">
+                Q[x] = {highlightedSample.xQuantized.toFixed(3)} V
+              </div>
+            </div>
+            <div>
+              <div className="text-[9.5px] uppercase text-[#75736E]">Decimal Index</div>
+              <div className="font-bold text-[#1A1917]">
+                k = {highlightedSample.codeIndex} / {quantizerAnalysis.levelsL - 1}
+              </div>
+            </div>
+            <div>
+              <div className="text-[9.5px] uppercase text-[#75736E]">Binary Codeword</div>
+              <div className="font-bold text-[#059669] tracking-wider">
+                {highlightedSample.codeword}
+              </div>
+            </div>
+            <div>
+              <div className="text-[9.5px] uppercase text-[#75736E]">Quantization Error</div>
+              <div
+                className={`font-bold ${
+                  highlightedSample.isOverloaded ? 'text-[#DC2626]' : 'text-[#585651]'
+                }`}
+              >
+                {highlightedSample.error >= 0 ? '+' : ''}
+                {highlightedSample.error.toFixed(3)} V
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Sample Table */}
         <div className="overflow-x-auto">
@@ -1662,8 +2671,8 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
                 <th className="py-1.5 pr-3">Sample n</th>
                 <th className="py-1.5 pr-3">t (ms)</th>
                 <th className="py-1.5 pr-3">x(nT_s)</th>
-                <th className="py-1.5 pr-3">Level k</th>
-                <th className="py-1.5 pr-3">Q[x]</th>
+                <th className="py-1.5 pr-3">Index k</th>
+                <th className="py-1.5 pr-3">Level Q[x]</th>
                 <th className="py-1.5 pr-3">Error e_q</th>
                 <th className="py-1.5 pr-3">PCM Codeword</th>
                 <th className="py-1.5">Region</th>
@@ -1675,8 +2684,9 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
                 return (
                   <tr
                     key={row.n}
-                    onMouseEnter={() => setSelectedTableSampleIdx(row.n)}
-                    onMouseLeave={() => setSelectedTableSampleIdx(null)}
+                    onClick={() => setSelectedTableSampleIdx(row.n)}
+                    onMouseEnter={() => setHoveredTableSampleIdx(row.n)}
+                    onMouseLeave={() => setHoveredTableSampleIdx(null)}
                     className={`transition-colors cursor-pointer ${
                       isActive ? 'bg-[#FBF4F0]' : 'hover:bg-[#FAF9F6]'
                     }`}
@@ -1734,13 +2744,16 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
               params,
               showUniformRef,
               hoveredTransferInputV,
+              pinnedTransferInputV,
               hoveredWaveSampleIdx,
+              hoveredTableSampleIdx,
               selectedTableSampleIdx,
               phaseDisplayTick,
             ]}
             isGridVisible={isGridVisible}
             registerLivePainter={registerLivePainter}
             onPointerHover={handleTransferHover}
+            onPointerClick={handleTransferClick}
             onRenderCanvas={renderTransferCurve}
           />
         </div>
@@ -1753,7 +2766,13 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
             )}V`}
             heightClass="h-64 lg:h-[calc(100vh-210px)]"
             ariaLabel="Quantized signal and quantization error waveform"
-            deps={[params, hoveredWaveSampleIdx, selectedTableSampleIdx, phaseDisplayTick]}
+            deps={[
+              params,
+              hoveredWaveSampleIdx,
+              hoveredTableSampleIdx,
+              selectedTableSampleIdx,
+              phaseDisplayTick,
+            ]}
             isGridVisible={isGridVisible}
             registerLivePainter={registerLivePainter}
             onPointerHover={handleWaveformHover}
@@ -1917,10 +2936,10 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
     params.quantizerLaw === 'mu-law'
       ? `F_{\\mu}(x) = V_{\\max}\\,\\operatorname{sgn}(x)\\frac{\\ln(1 + \\mu |x|/V_{\\max})}{\\ln(1 + \\mu)}, \\quad \\text{SQNR} = ${quantizerAnalysis.measuredSqnrDb.toFixed(
           1
-        )}\\text{ dB}, \\quad R_b = n_q f_s`
+        )}\\text{ dB}, \\quad R_b = f_s n_q C`
       : params.quantizerLaw === 'a-law'
-      ? `F_A(u) = \\begin{cases} \\frac{A|u|}{1 + \\ln A}, & |u| < \\frac{1}{A} \\\\ \\frac{1 + \\ln(A|u|)}{1 + \\ln A}, & \\frac{1}{A} \\le |u| \\le 1 \\end{cases}, \\quad R_b = n_q f_s`
-      : `\\text{SQNR}_{\\text{dB}} = 6.02\\, n_q + 1.76 + 20\\log_{10}\\!\\left(\\frac{A_m}{V_{\\max}}\\right), \\quad \\Delta = \\frac{2V_{\\max}}{2^{n_q}}, \\quad R_b = n_q f_s`;
+      ? `F_A(u) = \\begin{cases} \\frac{A|u|}{1 + \\ln A}, & |u| < \\frac{1}{A} \\\\ \\frac{1 + \\ln(A|u|)}{1 + \\ln A}, & \\frac{1}{A} \\le |u| \\le 1 \\end{cases}, \\quad R_b = f_s n_q C`
+      : `\\text{SQNR}_{\\text{dB}} = 6.02\\, n_q + 1.76 + 20\\log_{10}\\!\\left(\\frac{A_m}{V_{\\max}}\\right), \\quad \\Delta = \\frac{2V_{\\max}}{2^{n_q}}, \\quad R_b = f_s n_q C`;
 
   const analyticalFormulaLabel =
     params.quantizerLaw === 'mu-law'
@@ -1962,11 +2981,11 @@ export const Module3_3_QuantizationPCM: React.FC<DigitalLabProps> = ({
           )} V): peak error spikes to ${quantizerAnalysis.peakErrorV.toFixed(
             3
           )} V and measured SQNR drops to ${quantizerAnalysis.measuredSqnrDb.toFixed(1)} dB.`
-        : `Inside the granular region (A_m ≤ V_max), uniform error stays bounded within ±Δ/2 = ±${(
+        : `Inside the granular region (A_m ≤ V_max), uniform error stays bounded near ±Δ/2 = ±${(
             quantizerAnalysis.deltaV / 2
-          ).toFixed(3)} V, producing R_b = ${params.bitDepthNq} × ${params.sampleRateHz} = ${
+          ).toFixed(3)} V, producing R_b = ${params.sampleRateHz} × ${params.bitDepthNq} × ${channelCount} = ${
             quantizerAnalysis.pcmBitRateBps
-          } bps.`,
+          } bps (${quantizerAnalysis.pcmBitRateKbps.toFixed(3)} kbps).`,
     },
   ];
 

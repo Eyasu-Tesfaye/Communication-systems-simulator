@@ -39,13 +39,11 @@ import {
   generateNyquistSimulation,
   generateSpectrumSimulation,
   generatePracticalSimulation,
-  runSamplingVerificationChecks,
 } from './sampling/samplingMathEngine';
 import {
   SamplingNyquistSection,
   SpectrumAliasingSection,
   PracticalSamplingSection,
-  SamplingVerificationCard,
 } from './sampling/SamplingSections';
 
 interface TabMeta {
@@ -79,7 +77,6 @@ const TEX = {
   W: 'W',
   fc: 'f_c',
   twoW: '2W',
-  fsOver2W: 'f_s / (2W)',
   fAlias: 'f_{\\text{alias}}',
   nyquistEq: 'f_s = 2W',
 };
@@ -112,7 +109,6 @@ export const Module3_1_Sampling: React.FC<DigitalLabProps> = ({
   const nyquistSim = useMemo(() => generateNyquistSimulation(config), [config]);
   const spectrumSim = useMemo(() => generateSpectrumSimulation(config), [config]);
   const practicalSim = useMemo(() => generatePracticalSimulation(config), [config]);
-  const verificationChecks = useMemo(() => runSamplingVerificationChecks(), []);
 
   // Escape key exits fullscreen
   useEffect(() => {
@@ -669,32 +665,6 @@ export const Module3_1_Sampling: React.FC<DigitalLabProps> = ({
                   : 'Oversampled'}
               </span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-[#75736E]">Data Rate:</span>
-              <span className="font-bold text-[#1A1917] dark:text-[#F3F1EA] tabular-nums">
-                {nyquistSim.samplesPerSec.toLocaleString()} samples/s
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-[#75736E]">
-                Ratio <MathView math={TEX.fsOver2W} />:
-              </span>
-              <span className="font-bold text-[#C85A32] tabular-nums">
-                {nyquistSim.oversamplingRatio.toFixed(2)}×
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-[#75736E]">Ideal LPF RMSE:</span>
-              <span
-                className={`font-bold tabular-nums ${
-                  nyquistSim.reconstructionRmse > 0.05
-                    ? 'text-[#DC2626] dark:text-red-400'
-                    : 'text-[#059669] dark:text-emerald-400'
-                }`}
-              >
-                {nyquistSim.reconstructionRmse.toFixed(3)}
-              </span>
-            </div>
             {nyquistSim.anyAliasing && (
               <div className="flex justify-between pt-1 border-t border-[#E6E4DD] dark:border-[#2F2C27]">
                 <span className="text-[#DC2626] dark:text-red-400">
@@ -926,8 +896,6 @@ export const Module3_1_Sampling: React.FC<DigitalLabProps> = ({
           />
 
           {renderActiveSection()}
-
-          <SamplingVerificationCard checks={verificationChecks} />
         </div>
       </div>
 
@@ -969,7 +937,6 @@ export const Module3_1_Sampling: React.FC<DigitalLabProps> = ({
               </div>
               <div className="lg:col-span-8 xl:col-span-9 lg:h-full lg:overflow-y-auto pr-0.5 space-y-4 min-w-0">
                 {renderActiveSection()}
-                <SamplingVerificationCard checks={verificationChecks} />
               </div>
             </div>
           </div>
