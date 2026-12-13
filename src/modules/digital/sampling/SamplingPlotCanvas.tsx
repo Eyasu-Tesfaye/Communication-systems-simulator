@@ -45,16 +45,16 @@ export const SamplingTimeDomainPlot: React.FC<SamplingTimeDomainPlotProps> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef(false);
 
-  const SVG_W = 540;
-  const SVG_H = 224;
-  const PAD_L = 42;
-  const PAD_R = 14;
-  const PAD_T = 28;
-  const PAD_B = 34;
+  const SVG_W = 480;
+  const SVG_H = 212;
+  const PAD_L = 38;
+  const PAD_R = 12;
+  const PAD_T = 24;
+  const PAD_B = 30;
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
   const centerY = PAD_T + plotH / 2;
-  const yMax = 1.25;
+  const yMax = 1.18;
 
   const mapX = useCallback(
     (tMs: number) => PAD_L + (Math.max(0, Math.min(TIME_WINDOW_MS, tMs)) / TIME_WINDOW_MS) * plotW,
@@ -96,7 +96,7 @@ export const SamplingTimeDomainPlot: React.FC<SamplingTimeDomainPlotProps> = ({
   const curRec = evalIdealLpfReconstructed(clampedCursor, messageMode, f0Khz, f2Khz, sim.fsKhz);
   const recColor = sim.anyAliasing ? palette.red : palette.emerald;
 
-  const PILL_W = 226;
+  const PILL_W = 210;
   const pillX = Math.max(PAD_L + PILL_W / 2, Math.min(SVG_W - PAD_R - PILL_W / 2, cursorX));
   const timeTicks = [0, 0.25, 0.5, 0.75, 1.0];
 
@@ -108,7 +108,7 @@ export const SamplingTimeDomainPlot: React.FC<SamplingTimeDomainPlotProps> = ({
       : 'Exact LPF Reconstruction';
 
   return (
-    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-3 sm:p-3.5 shadow-2xs space-y-2.5">
+    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-2.5 sm:p-3.5 shadow-2xs space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD] dark:border-[#2F2C27]">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <h3 className="text-xs font-mono font-bold text-[#1A1917] dark:text-[#F3F1EA]">
@@ -303,11 +303,11 @@ export const SamplingTimeDomainPlot: React.FC<SamplingTimeDomainPlotProps> = ({
           {[-1, 0, 1].map((v) => (
             <text
               key={`yt-${v}`}
-              x={PAD_L - 6}
+              x={PAD_L - 5}
               y={mapY(v) + 3.5}
               textAnchor="end"
               fill={palette.inkMuted}
-              className="text-[10px] font-mono"
+              className="text-[11px] font-mono"
             >
               {v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1)}
             </text>
@@ -318,10 +318,10 @@ export const SamplingTimeDomainPlot: React.FC<SamplingTimeDomainPlotProps> = ({
             <text
               key={`xt-${t}`}
               x={mapX(t)}
-              y={SVG_H - PAD_B + 14}
+              y={SVG_H - PAD_B + 13}
               textAnchor="middle"
               fill={palette.inkMuted}
-              className="text-[10.5px] font-mono"
+              className="text-[11px] font-mono"
             >
               {t.toFixed(2)}
             </text>
@@ -332,7 +332,7 @@ export const SamplingTimeDomainPlot: React.FC<SamplingTimeDomainPlotProps> = ({
             y={SVG_H - 3}
             textAnchor="end"
             fill={palette.inkSecondary}
-            className="text-[10px] font-mono font-bold"
+            className="text-[10.5px] font-mono font-bold"
           >
             Time t [ms] →
           </text>
@@ -357,16 +357,16 @@ export const SamplingSpectrumReplicaPlot: React.FC<SamplingSpectrumReplicaPlotPr
   const { isDark } = useTheme();
   const palette = getCanvasTheme(isDark);
 
-  const SVG_W = 540;
-  const SVG_H = 216;
-  const PAD_L = 40;
-  const PAD_R = 14;
-  const PAD_T = 28;
-  const PAD_B = 34;
+  const SVG_W = 480;
+  const SVG_H = 202;
+  const PAD_L = 36;
+  const PAD_R = 12;
+  const PAD_T = 22;
+  const PAD_B = 30;
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
   const baseY = PAD_T + plotH;
-  const yMax = 1.32;
+  const yMax = 1.24;
 
   const mapX = useCallback(
     (fKhz: number) => PAD_L + ((fKhz + sim.maxFreqKhz) / (2 * sim.maxFreqKhz)) * plotW,
@@ -414,7 +414,7 @@ export const SamplingSpectrumReplicaPlot: React.FC<SamplingSpectrumReplicaPlotPr
   const hasGuardBand = !sim.isAliasing && guardEnd - guardStart > 0.05;
 
   return (
-    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-3 sm:p-3.5 shadow-2xs space-y-2.5">
+    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-2.5 sm:p-3.5 shadow-2xs space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD] dark:border-[#2F2C27]">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-mono font-bold text-[#1A1917] dark:text-[#F3F1EA]">
@@ -659,11 +659,11 @@ export const SamplingSpectrumReplicaPlot: React.FC<SamplingSpectrumReplicaPlotPr
           {[0, 0.5, 1.0].map((v) => (
             <text
               key={`yt-${v}`}
-              x={PAD_L - 6}
+              x={PAD_L - 5}
               y={mapY(v) + 3.5}
               textAnchor="end"
               fill={palette.inkMuted}
-              className="text-[10px] font-mono"
+              className="text-[11px] font-mono"
             >
               {v.toFixed(1)}
             </text>
@@ -673,10 +673,10 @@ export const SamplingSpectrumReplicaPlot: React.FC<SamplingSpectrumReplicaPlotPr
             <text
               key={`xt-${f}`}
               x={mapX(f)}
-              y={baseY + 14}
+              y={baseY + 13}
               textAnchor="middle"
               fill={f === 0 ? palette.ink : palette.inkMuted}
-              className={`text-[10.5px] font-mono ${f === 0 ? 'font-bold' : ''}`}
+              className={`text-[11px] font-mono ${f === 0 ? 'font-bold' : ''}`}
             >
               {f}
             </text>
@@ -687,7 +687,7 @@ export const SamplingSpectrumReplicaPlot: React.FC<SamplingSpectrumReplicaPlotPr
             y={SVG_H - 3}
             textAnchor="end"
             fill={palette.inkSecondary}
-            className="text-[10px] font-mono font-bold"
+            className="text-[10.5px] font-mono font-bold"
           >
             Frequency f [kHz] →
           </text>
@@ -712,16 +712,16 @@ export const PracticalSamplingPlot: React.FC<PracticalSamplingPlotProps> = ({
   const { isDark } = useTheme();
   const palette = getCanvasTheme(isDark);
 
-  const SVG_W = 540;
-  const SVG_H = 204;
-  const PAD_L = 42;
-  const PAD_R = 14;
-  const PAD_T = 22;
-  const PAD_B = 34;
+  const SVG_W = 480;
+  const SVG_H = 190;
+  const PAD_L = 38;
+  const PAD_R = 12;
+  const PAD_T = 18;
+  const PAD_B = 30;
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
   const centerY = PAD_T + plotH / 2;
-  const yMax = 1.25;
+  const yMax = 1.18;
 
   const mapX = useCallback(
     (tMs: number) => PAD_L + (Math.max(0, Math.min(TIME_WINDOW_MS, tMs)) / TIME_WINDOW_MS) * plotW,
@@ -775,7 +775,7 @@ export const PracticalSamplingPlot: React.FC<PracticalSamplingPlotProps> = ({
   const timeTicks = [0, 0.25, 0.5, 0.75, 1.0];
 
   return (
-    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-3 sm:p-3.5 shadow-2xs space-y-2.5">
+    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-2.5 sm:p-3.5 shadow-2xs space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD] dark:border-[#2F2C27]">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-mono font-bold text-[#1A1917] dark:text-[#F3F1EA]">
@@ -894,11 +894,11 @@ export const PracticalSamplingPlot: React.FC<PracticalSamplingPlotProps> = ({
           {[-1, 0, 1].map((v) => (
             <text
               key={`pyt-${v}`}
-              x={PAD_L - 6}
+              x={PAD_L - 5}
               y={mapY(v) + 3.5}
               textAnchor="end"
               fill={palette.inkMuted}
-              className="text-[10px] font-mono"
+              className="text-[11px] font-mono"
             >
               {v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1)}
             </text>
@@ -908,10 +908,10 @@ export const PracticalSamplingPlot: React.FC<PracticalSamplingPlotProps> = ({
             <text
               key={`pxt-${t}`}
               x={mapX(t)}
-              y={SVG_H - PAD_B + 14}
+              y={SVG_H - PAD_B + 13}
               textAnchor="middle"
               fill={palette.inkMuted}
-              className="text-[10.5px] font-mono"
+              className="text-[11px] font-mono"
             >
               {t.toFixed(2)}
             </text>
@@ -922,7 +922,7 @@ export const PracticalSamplingPlot: React.FC<PracticalSamplingPlotProps> = ({
             y={SVG_H - 3}
             textAnchor="end"
             fill={palette.inkSecondary}
-            className="text-[10px] font-mono font-bold"
+            className="text-[10.5px] font-mono font-bold"
           >
             Time t [ms] →
           </text>
@@ -967,16 +967,16 @@ export const AntiAliasSpectrumPlot: React.FC<AntiAliasSpectrumPlotProps> = ({
   const { isDark } = useTheme();
   const palette = getCanvasTheme(isDark);
 
-  const SVG_W = 540;
-  const SVG_H = 166;
-  const PAD_L = 40;
-  const PAD_R = 14;
-  const PAD_T = 26;
-  const PAD_B = 32;
+  const SVG_W = 480;
+  const SVG_H = 160;
+  const PAD_L = 36;
+  const PAD_R = 12;
+  const PAD_T = 22;
+  const PAD_B = 28;
   const plotW = SVG_W - PAD_L - PAD_R;
   const plotH = SVG_H - PAD_T - PAD_B;
   const baseY = PAD_T + plotH;
-  const yMax = 1.2;
+  const yMax = 1.15;
 
   const mapX = useCallback(
     (fKhz: number) => PAD_L + ((fKhz + maxFreqKhz) / (2 * maxFreqKhz)) * plotW,
@@ -1015,7 +1015,7 @@ export const AntiAliasSpectrumPlot: React.FC<AntiAliasSpectrumPlotProps> = ({
       : 'bg-[#FAF9F6] dark:bg-[#24221F] text-[#585651] dark:text-[#C0BBB0] border-[#E6E4DD] dark:border-[#2F2C27]';
 
   return (
-    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-3 shadow-2xs space-y-2">
+    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-2.5 sm:p-3 shadow-2xs space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD] dark:border-[#2F2C27]">
         <h4 className="text-xs font-mono font-bold text-[#1A1917] dark:text-[#F3F1EA]">{title}</h4>
         <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${badgeCls}`}>
@@ -1169,11 +1169,11 @@ export const AntiAliasSpectrumPlot: React.FC<AntiAliasSpectrumPlotProps> = ({
           {[0, 0.5, 1.0].map((v) => (
             <text
               key={`ayt-${v}`}
-              x={PAD_L - 6}
+              x={PAD_L - 5}
               y={mapY(v) + 3.5}
               textAnchor="end"
               fill={palette.inkMuted}
-              className="text-[10px] font-mono"
+              className="text-[11px] font-mono"
             >
               {v.toFixed(1)}
             </text>
@@ -1186,7 +1186,7 @@ export const AntiAliasSpectrumPlot: React.FC<AntiAliasSpectrumPlotProps> = ({
               y={baseY + 13}
               textAnchor="middle"
               fill={palette.inkMuted}
-              className="text-[10px] font-mono"
+              className="text-[11px] font-mono"
             >
               {f}
             </text>
@@ -1197,7 +1197,7 @@ export const AntiAliasSpectrumPlot: React.FC<AntiAliasSpectrumPlotProps> = ({
             y={SVG_H - 3}
             textAnchor="end"
             fill={palette.inkSecondary}
-            className="text-[10px] font-mono font-bold"
+            className="text-[10.5px] font-mono font-bold"
           >
             f [kHz] →
           </text>

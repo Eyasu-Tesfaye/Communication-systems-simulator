@@ -26,6 +26,7 @@ import {
   SpectrumSimulationData,
   PracticalSimulationData,
   PracticalSamplingType,
+  SamplingVerificationCheck,
 } from './samplingMathEngine';
 import {
   SamplingTimeDomainPlot,
@@ -43,13 +44,15 @@ const TEX = {
   noOverlapEq: 'f_s - W \\ge W \\implies f_s \\ge 2W',
   guardBandSym: 'f_s - 2W',
   fsHalfSym: 'f_s / 2',
+  fsOver2W: 'f_s / (2W)',
+  twoW: '2W',
   W: 'W',
   fc: 'f_c',
   fs: 'f_s',
   Ts: 'T_s',
   tauSym: '\\tau',
   idealEq: 'x_s(t) = \\sum_{n=-\\infty}^{\\infty} x(n T_s)\\,\\delta(t - n T_s)',
-  antiAliasEq: 'W < f_c < \\frac{f_s}{2} \\quad \\text{(keeps margin for real filter transition band)}',
+  antiAliasEq: 'W < f_c < \\frac{f_s}{2}',
 };
 
 /* ============================================================================
@@ -177,6 +180,73 @@ export const SamplingNyquistSection: React.FC<Tab1Props> = ({
               </div>
             </>
           )}
+        </div>
+      </div>
+
+      {/* Reconstruction Error (Ideal LPF RMSE) + Data-Rate & Oversampling Readout */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div
+          className={`rounded-lg border p-3.5 shadow-2xs ${
+            sim.reconstructionRmse > 0.05
+              ? 'bg-[#FEF2F2] dark:bg-red-950/35 border-[#EF4444]/35'
+              : 'bg-white dark:bg-[#1A1917] border-[#E6E4DD] dark:border-[#2F2C27]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#75736E]">
+              Ideal LPF Reconstruction Error (RMSE)
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                sim.reconstructionRmse > 0.05
+                  ? 'bg-white/70 dark:bg-red-950/60 text-[#B91C1C] dark:text-red-300 border-[#EF4444]/40'
+                  : 'bg-[#F0FDF4] dark:bg-emerald-950/40 text-[#059669] dark:text-emerald-300 border-[#10B981]/35'
+              }`}
+            >
+              {sim.reconstructionRmse > 0.05 ? 'High (Aliased)' : 'Low (Accurate)'}
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span
+              className={`text-lg sm:text-xl font-mono font-bold tabular-nums ${
+                sim.reconstructionRmse > 0.05
+                  ? 'text-[#DC2626] dark:text-red-400'
+                  : 'text-[#059669] dark:text-emerald-400'
+              }`}
+            >
+              {sim.reconstructionRmse.toFixed(3)}
+            </span>
+            <span className="text-[11px] font-mono text-[#75736E]">
+              between x(t) &amp; LPF (<MathView math={TEX.fsHalfSym} />) output
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-[#585651] dark:text-[#C0BBB0] leading-snug">
+            {sim.reconstructionRmse > 0.05
+              ? 'Undersampling folds tones below fs/2, causing large reconstruction error.'
+              : 'With fs ≥ 2W, the ideal LPF recovers x(t) with near-zero error.'}
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-3.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#75736E]">
+              Sample Rate &amp; Oversampling Ratio
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold border bg-[#FAF9F6] dark:bg-[#141311] text-[#C85A32] border-[#E6E4DD] dark:border-[#2F2C27] tabular-nums">
+              <MathView math={TEX.fsOver2W} /> = {sim.oversamplingRatio.toFixed(2)}×
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
+            <span className="text-lg sm:text-xl font-mono font-bold text-[#1A1917] dark:text-[#F3F1EA] tabular-nums">
+              {sim.samplesPerSec.toLocaleString()} samples/s
+            </span>
+            <span className="text-[11px] font-mono text-[#75736E] tabular-nums">
+              (2W = {(sim.nyquistRateKhz * 1000).toLocaleString()} samples/s)
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-[#585651] dark:text-[#C0BBB0] leading-snug">
+            Oversampling eases practical anti-alias filter design and improves reconstruction, but raises data rate and processing load.
+          </p>
         </div>
       </div>
 
@@ -856,8 +926,105 @@ export const PracticalSamplingSection: React.FC<Tab3Props> = ({
               Anti-Alias Lowpass Filter Margin
             </div>
             <MathView math={TEX.antiAliasEq} displayMode={true} />
+            <p className="text-[11px] text-[#585651] dark:text-[#C0BBB0] leading-snug mt-1">
+              Keeps margin between <MathView math={TEX.W} /> and <MathView math={TEX.fsHalfSym} /> for a real filter&apos;s transition band.
+            </p>
           </div>
         </div>
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
+ * VERIFICATION CARD (Fixed Independent Self-Checks)
+ * ==========================================================================*/
+interface VerificationCardProps {
+  checks: SamplingVerificationCheck[];
+}
+
+export const SamplingVerificationCard: React.FC<VerificationCardProps> = ({ checks }) => {
+  const passedCount = checks.filter((c) => c.passed).length;
+  const allPassed = passedCount === checks.length;
+
+  return (
+    <div className="bg-white dark:bg-[#1A1917] rounded-lg border border-[#E6E4DD] dark:border-[#2F2C27] p-3.5 sm:p-4 shadow-2xs space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E6E4DD] dark:border-[#2F2C27]">
+        <div className="flex items-center gap-2 min-w-0">
+          {allPassed ? (
+            <CheckCircle2 className="w-4 h-4 text-[#059669] dark:text-emerald-400 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-[#DC2626] dark:text-red-400 shrink-0" />
+          )}
+          <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-[#1A1917] dark:text-[#F3F1EA]">
+            Verification (Fixed Test Cases)
+          </h3>
+        </div>
+        <span
+          className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold border ${
+            allPassed
+              ? 'bg-[#F0FDF4] dark:bg-emerald-950/40 text-[#059669] dark:text-emerald-300 border-[#10B981]/35'
+              : 'bg-[#FEF2F2] dark:bg-red-950/40 text-[#B91C1C] dark:text-red-300 border-[#EF4444]/35'
+          }`}
+        >
+          {passedCount} / {checks.length} Passed
+        </span>
+      </div>
+
+      <div className="divide-y divide-[#E6E4DD] dark:divide-[#2F2C27]">
+        {checks.map((chk) => (
+          <div
+            key={chk.id}
+            className="py-2.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center justify-between sm:justify-start gap-2">
+                <span className="text-xs font-mono font-bold text-[#1A1917] dark:text-[#F3F1EA]">
+                  {chk.label}
+                </span>
+                <span
+                  className={`sm:hidden px-2 py-0.5 rounded text-[10px] font-mono font-bold border shrink-0 ${
+                    chk.passed
+                      ? 'bg-[#F0FDF4] dark:bg-emerald-950/40 text-[#059669] dark:text-emerald-300 border-[#10B981]/35'
+                      : 'bg-[#FEF2F2] dark:bg-red-950/40 text-[#B91C1C] dark:text-red-300 border-[#EF4444]/35'
+                  }`}
+                >
+                  {chk.passed ? 'Pass' : 'Fail'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-1 md:gap-4 text-[11px] font-mono">
+                <div className="text-[#75736E]">
+                  Expected:{' '}
+                  <span className="text-[#585651] dark:text-[#C0BBB0] font-medium">
+                    {chk.expected}
+                  </span>
+                </div>
+                <div className="text-[#75736E]">
+                  Measured:{' '}
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      chk.passed
+                        ? 'text-[#059669] dark:text-emerald-400'
+                        : 'text-[#DC2626] dark:text-red-400'
+                    }`}
+                  >
+                    {chk.measured}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <span
+              className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-[11px] font-mono font-bold border shrink-0 ${
+                chk.passed
+                  ? 'bg-[#F0FDF4] dark:bg-emerald-950/40 text-[#059669] dark:text-emerald-300 border-[#10B981]/35'
+                  : 'bg-[#FEF2F2] dark:bg-red-950/40 text-[#B91C1C] dark:text-red-300 border-[#EF4444]/35'
+              }`}
+            >
+              {chk.passed ? 'Pass' : 'Fail'}
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   );

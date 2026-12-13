@@ -125,8 +125,11 @@ export interface TimeCurvePoint {
 export interface NyquistSimulationData {
   tsMs: number;
   fsKhz: number;
+  samplesPerSec: number;
   wKhz: number;
   nyquistRateKhz: number;
+  oversamplingRatio: number;
+  reconstructionRmse: number;
   regime: NyquistRegime;
   primaryAlias: AliasResult;
   secondAlias: AliasResult | null;
@@ -157,14 +160,22 @@ export function generateNyquistSimulation(config: SamplingLabConfig): NyquistSim
 
   const numPts = 360;
   const curves: TimeCurvePoint[] = [];
+  let sumSqErr = 0;
   for (let i = 0; i <= numPts; i++) {
     const tMs = (i / numPts) * TIME_WINDOW_MS;
+    const original = evalNyquistMessage(tMs, config.messageMode, f0Khz, f2Khz);
+    const reconstructed = evalIdealLpfReconstructed(tMs, config.messageMode, f0Khz, f2Khz, fsKhz);
+    const diff = original - reconstructed;
+    sumSqErr += diff * diff;
     curves.push({
       tMs,
-      original: evalNyquistMessage(tMs, config.messageMode, f0Khz, f2Khz),
-      reconstructed: evalIdealLpfReconstructed(tMs, config.messageMode, f0Khz, f2Khz, fsKhz),
+      original,
+      reconstructed,
     });
   }
+  const reconstructionRmse = Math.sqrt(sumSqErr / curves.length);
+  const samplesPerSec = Math.round(fsKhz * 1000);
+  const oversamplingRatio = nyquistRateKhz > 0 ? fsKhz / nyquistRateKhz : 1;
 
   const stems: TimeSampleStem[] = [];
   const maxN = Math.floor(TIME_WINDOW_MS / tsMs + 1e-6);
@@ -182,8 +193,11 @@ export function generateNyquistSimulation(config: SamplingLabConfig): NyquistSim
   return {
     tsMs,
     fsKhz,
+    samplesPerSec,
     wKhz,
     nyquistRateKhz,
+    oversamplingRatio,
+    reconstructionRmse,
     regime,
     primaryAlias,
     secondAlias,
@@ -512,4 +526,138 @@ export function generatePracticalSimulation(
     afterStems,
     filterCurve,
   };
+}
+
+/* ============================================================================
+ * AUTOMATIC VERIFICATION SUITE (Fixed test inputs, independent of sliders)
+ * ==========================================================================*/
+export interface SamplingVerificationCheck {
+  id: string;
+  label: string;
+  expected: string;
+  measured: string;
+  passed: boolean;
+}
+
+export function runSamplingVerificationChecks(): SamplingVerificationCheck[] {
+  // 1. 3 kHz at fs = 8 kHz -> Oversampled, no alias
+  const c1 = generateNyquistSimulation({
+    ...DEFAULT_SAMPLING_CONFIG,
+    messageMode: 'one_tone',
+    f0Khz: 3.0,
+    fsKhz: 8.0,
+  });
+  const pass1 =
+    c1.regime === 'oversampled' && !c1.anyAliasing && c1.reconstructionRmse < 0.01;
+
+  // 2. 3 kHz at fs = 5 kHz -> Undersampled, alias = |3 - 5| = 2 kHz
+  const c2 = generateNyquistSimulation({
+    ...DEFAULT_SAMPLING_CONFIG,
+    messageMode: 'one_tone',
+    f0Khz: 3.0,
+    fsKhz: 5.0,
+  });
+  const pass2 =
+    c2.regime === 'undersampled' &&
+    c2.anyAliasing &&
+    Math.abs(c2.primaryAlias.aliasFreqKhz - 2.0) < 1e-4 &&
+    c2.reconstructionRmse > 0.5;
+
+  // 3. fs = 2W -> Nyquist, replicas just touch (fs - W = W)
+  const c3 = generateSpectrumSimulation({
+    ...DEFAULT_SAMPLING_CONFIG,
+    bandwidthWKhz: 3.5,
+    spectrumFsKhz: 7.0,
+  });
+  const pass3 =
+    c3.regime === 'nyquist' &&
+    Math.abs(c3.nearestReplicaLowerEdgeKhz - c3.wKhz) < 1e-4 &&
+    !c3.isAliasing;
+
+  // 4. fs > 2W -> Guard band = fs - 2W is positive
+  const c4 = generateSpectrumSimulation({
+    ...DEFAULT_SAMPLING_CONFIG,
+    bandwidthWKhz: 3.5,
+    spectrumFsKhz: 9.0,
+  });
+  const pass4 =
+    c4.guardBandKhz > 0 &&
+    Math.abs(c4.guardBandKhz - 2.0) < 1e-4 &&
+    !c4.isAliasing;
+
+  // 5. Anti-alias LPF on removes unwanted tone; off shows alias
+  const c5Off = generatePracticalSimulation({
+    ...DEFAULT_SAMPLING_CONFIG,
+    practicalFsKhz: 8.0,
+    practicalMsgKhz: 2.0,
+    unwantedFreqKhz: 6.5,
+    antiAliasEnabled: false,
+    antiAliasCutoffKhz: 3.2,
+  });
+  const c5On = generatePracticalSimulation({
+    ...DEFAULT_SAMPLING_CONFIG,
+    practicalFsKhz: 8.0,
+    practicalMsgKhz: 2.0,
+    unwantedFreqKhz: 6.5,
+    antiAliasEnabled: true,
+    antiAliasCutoffKhz: 3.2,
+  });
+  const offAliasStem = c5Off.afterStems.find((s) => s.kind === 'aliased' && s.freqKhz >= 0);
+  const onAliasStem = c5On.afterStems.find(
+    (s) => s.kind === 'aliased' && s.amplitude > 0.12
+  );
+  const pass5 = Boolean(
+    offAliasStem &&
+      Math.abs(offAliasStem.freqKhz - 1.5) < 1e-4 &&
+      !onAliasStem &&
+      c5On.unwantedStopGain < 0.1
+  );
+
+  return [
+    {
+      id: 'ex-8khz',
+      label: '3 kHz at fs = 8 kHz',
+      expected: 'Oversampled · No alias · RMSE ≈ 0',
+      measured: `${
+        c1.regime === 'oversampled' ? 'Oversampled' : c1.regime
+      } · ${c1.anyAliasing ? `alias ${c1.primaryAlias.aliasFreqKhz.toFixed(1)} kHz` : 'No alias'} · RMSE ${c1.reconstructionRmse.toFixed(3)}`,
+      passed: pass1,
+    },
+    {
+      id: 'ex-5khz',
+      label: '3 kHz at fs = 5 kHz',
+      expected: 'Undersampled · f_alias = 2.0 kHz',
+      measured: `${
+        c2.regime === 'undersampled' ? 'Undersampled' : c2.regime
+      } · f_alias = ${c2.primaryAlias.aliasFreqKhz.toFixed(1)} kHz · RMSE ${c2.reconstructionRmse.toFixed(3)}`,
+      passed: pass2,
+    },
+    {
+      id: 'nyquist-touch',
+      label: 'fs = 2W (W = 3.5, fs = 7.0 kHz)',
+      expected: 'Nyquist · fs − W = W (3.5 kHz)',
+      measured: `${
+        c3.regime === 'nyquist' ? 'Nyquist' : c3.regime
+      } · fs − W = ${c3.nearestReplicaLowerEdgeKhz.toFixed(1)} kHz`,
+      passed: pass3,
+    },
+    {
+      id: 'guard-positive',
+      label: 'fs > 2W (W = 3.5, fs = 9.0 kHz)',
+      expected: 'Guard band = fs − 2W = +2.0 kHz (> 0)',
+      measured: `Guard band = ${c4.guardBandKhz >= 0 ? '+' : ''}${c4.guardBandKhz.toFixed(1)} kHz`,
+      passed: pass4,
+    },
+    {
+      id: 'anti-alias-lpf',
+      label: 'Anti-alias LPF (6.5 kHz @ fs = 8.0 kHz)',
+      expected: 'Off: 1.5 kHz alias · On: tone removed',
+      measured: `Off: ${
+        offAliasStem ? `${offAliasStem.freqKhz.toFixed(1)} kHz alias` : 'none'
+      } · On: |H| = ${c5On.unwantedStopGain.toFixed(2)}× (${
+        onAliasStem ? 'leaks' : 'removed'
+      })`,
+      passed: pass5,
+    },
+  ];
 }
