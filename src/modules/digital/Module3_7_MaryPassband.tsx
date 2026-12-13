@@ -12,6 +12,8 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { DIGITAL_MODULES } from '../../data/modules';
 import { DigitalLabShell } from './DigitalLabShell';
@@ -30,15 +32,29 @@ import { useTheme, getCanvasTheme, CanvasThemePalette } from '../../context/Them
 
 type SpectrumDisplayMode = 'db' | 'linear';
 
+interface PanZoomState {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+const DEFAULT_PAN_ZOOM: PanZoomState = { zoom: 1, panX: 0, panY: 0 };
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 6;
+
 interface LabCanvasCardProps {
   title: string;
   subtitle?: string;
   rightMeta?: React.ReactNode;
   heightClass: string;
+  cardClassName?: string;
   ariaLabel: string;
   deps: unknown[];
   isGridVisible: boolean;
   registerLivePainter?: (fn: () => void) => () => void;
+  enablePanZoom?: boolean;
+  panZoom?: PanZoomState;
+  onPanZoomChange?: React.Dispatch<React.SetStateAction<PanZoomState>>;
   onRender: (
     ctx: CanvasRenderingContext2D,
     width: number,
@@ -55,10 +71,14 @@ const LabCanvasCard: React.FC<LabCanvasCardProps> = ({
   subtitle,
   rightMeta,
   heightClass,
+  cardClassName = '',
   ariaLabel,
   deps,
   isGridVisible,
   registerLivePainter,
+  enablePanZoom = false,
+  panZoom = DEFAULT_PAN_ZOOM,
+  onPanZoomChange,
   onRender,
   footer,
 }) => {
@@ -67,6 +87,18 @@ const LabCanvasCard: React.FC<LabCanvasCardProps> = ({
   const renderRef = useRef(onRender);
   renderRef.current = onRender;
   const hoverPosRef = useRef<{ x: number; y: number } | null>(null);
+  const panZoomRef = useRef<PanZoomState>(panZoom);
+  panZoomRef.current = panZoom;
+  const onPanZoomChangeRef = useRef(onPanZoomChange);
+  onPanZoomChangeRef.current = onPanZoomChange;
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   const paint = useCallback(() => {
     const canvas = canvasRef.current;
@@ -132,9 +164,70 @@ const LabCanvasCard: React.FC<LabCanvasCardProps> = ({
     return registerLivePainter(paint);
   }, [registerLivePainter, paint]);
 
+  useEffect(() => {
+    if (!enablePanZoom) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      const updater = onPanZoomChangeRef.current;
+      if (!updater) return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const zoomMultiplier = Math.exp(-e.deltaY * 0.0015);
+      updater((prev) => {
+        const zNew = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev.zoom * zoomMultiplier));
+        const factor = zNew / prev.zoom;
+        const dxCenter = mx - rect.width / 2;
+        const dyCenter = my - rect.height / 2;
+        return {
+          zoom: zNew,
+          panX: dxCenter - (dxCenter - prev.panX) * factor,
+          panY: dyCenter - (dyCenter - prev.panY) * factor,
+        };
+      });
+    };
+
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', handleWheel);
+  }, [enablePanZoom]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!enablePanZoom || e.button !== 0 || !onPanZoomChangeRef.current) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: panZoomRef.current.panX,
+      startPanY: panZoomRef.current.panY,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDragging(true);
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+
+    if (enablePanZoom && dragRef.current && dragRef.current.pointerId === e.pointerId) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 2) {
+        hoverPosRef.current = null;
+      }
+      const nextPanX = dragRef.current.startPanX + dx;
+      const nextPanY = dragRef.current.startPanY + dy;
+      onPanZoomChangeRef.current?.((prev) => ({
+        ...prev,
+        panX: nextPanX,
+        panY: nextPanY,
+      }));
+      return;
+    }
+
     hoverPosRef.current = {
       x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
       y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
@@ -142,15 +235,45 @@ const LabCanvasCard: React.FC<LabCanvasCardProps> = ({
     paint();
   };
 
+  const endDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current && dragRef.current.pointerId === e.pointerId) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      dragRef.current = null;
+      setIsDragging(false);
+    }
+  };
+
   const handlePointerLeave = () => {
-    if (hoverPosRef.current !== null) {
+    if (!dragRef.current && hoverPosRef.current !== null) {
       hoverPosRef.current = null;
       paint();
     }
   };
 
+  const handleDoubleClick = () => {
+    if (!enablePanZoom) return;
+    onPanZoomChangeRef.current?.(DEFAULT_PAN_ZOOM);
+  };
+
+  const handleStepZoom = (factor: number) => {
+    onPanZoomChangeRef.current?.((prev) => {
+      const zNew = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev.zoom * factor));
+      const scaleChange = zNew / prev.zoom;
+      return {
+        zoom: zNew,
+        panX: prev.panX * scaleChange,
+        panY: prev.panY * scaleChange,
+      };
+    });
+  };
+
+  const isViewModified =
+    Math.abs(panZoom.zoom - 1) > 0.01 || Math.abs(panZoom.panX) > 1 || Math.abs(panZoom.panY) > 1;
+
   return (
-    <div className="bg-white rounded-lg border border-[#E6E4DD] p-3 shadow-xs flex flex-col gap-2 min-w-0">
+    <div className={`bg-white rounded-lg border border-[#E6E4DD] p-3 shadow-xs flex flex-col gap-2 min-w-0 ${cardClassName}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD]">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-[#1A1917] truncate">
@@ -174,11 +297,58 @@ const LabCanvasCard: React.FC<LabCanvasCardProps> = ({
       >
         <canvas
           ref={canvasRef}
+          onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
           onPointerLeave={handlePointerLeave}
-          className="absolute inset-0 w-full h-full block cursor-crosshair touch-none"
+          onDoubleClick={handleDoubleClick}
+          className={`absolute inset-0 w-full h-full block touch-none ${
+            enablePanZoom ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-crosshair'
+          }`}
           aria-label={ariaLabel}
         />
+
+        {enablePanZoom && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute top-2 right-2 z-10 flex items-center gap-0.5 rounded-md border border-[#E6E4DD] bg-white/90 px-1 py-0.5 text-[10px] font-mono text-[#1A1917] shadow-xs backdrop-blur-xs"
+          >
+            <button
+              type="button"
+              onClick={() => handleStepZoom(1 / 1.25)}
+              title="Zoom out"
+              aria-label="Zoom out signal space"
+              className="p-1 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer"
+            >
+              <ZoomOut className="w-3 h-3" />
+            </button>
+            <span className="px-1 tabular-nums text-[#585651] select-none min-w-[34px] text-center">
+              {panZoom.zoom.toFixed(1)}×
+            </span>
+            <button
+              type="button"
+              onClick={() => handleStepZoom(1.25)}
+              title="Zoom in"
+              aria-label="Zoom in signal space"
+              className="p-1 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer"
+            >
+              <ZoomIn className="w-3 h-3" />
+            </button>
+            {isViewModified && (
+              <button
+                type="button"
+                onClick={() => onPanZoomChangeRef.current?.(DEFAULT_PAN_ZOOM)}
+                title="Reset pan & zoom (or double-click)"
+                aria-label="Reset pan and zoom"
+                className="ml-0.5 pl-1 pr-1.5 py-0.5 border-l border-[#E6E4DD] flex items-center gap-0.5 text-[#C85A32] hover:bg-[#FAF9F6] font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {footer && (
@@ -210,6 +380,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isFsExtraOpen, setIsFsExtraOpen] = useState<boolean>(false);
   const [fsActivePanel, setFsActivePanel] = useState<'waveforms' | 'spectrum' | 'constellation'>('waveforms');
+  const [signalSpaceView, setSignalSpaceView] = useState<PanZoomState>(DEFAULT_PAN_ZOOM);
 
   const animOffsetRef = useRef<number>(0);
   const paintersRef = useRef<Set<() => void>>(new Set());
@@ -248,6 +419,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       scheme,
       orderM: clampMaryOrder(scheme, prev.orderM),
     }));
+    setSignalSpaceView(DEFAULT_PAN_ZOOM);
   };
 
   const handleBitstreamCommit = (raw: string) => {
@@ -268,6 +440,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
     setParams(DEFAULT_MARY_PASSBAND_PARAMS);
     setBitDraft(DEFAULT_MARY_PASSBAND_PARAMS.bitSequence);
     setPlaybackState('paused');
+    setSignalSpaceView(DEFAULT_PAN_ZOOM);
     animOffsetRef.current = 0;
   };
 
@@ -591,6 +764,8 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       _isDark: boolean,
       hoverPos: { x: number; y: number } | null
     ) => {
+      const { zoom, panX, panY } = signalSpaceView;
+
       if (sim.scheme === 'M-ASK') {
         const padL = 28;
         const padR = 24;
@@ -600,15 +775,22 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         const plotH = height - padT - padB;
         const minA = -0.7;
         const maxA = sim.orderM - 0.3;
-        const mapX = (a: number) => padL + ((a - minA) / (maxA - minA)) * plotW;
-        const cy = padT + plotH * 0.56;
+        const aCenter = (minA + maxA) / 2;
+        const pxPerUnit = (plotW / (maxA - minA)) * zoom;
+        const mapX = (a: number) => padL + plotW / 2 + panX + (a - aCenter) * pxPerUnit;
+        const cy = padT + plotH * 0.56 + panY;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(4, 24, width - 8, height - 46);
+        ctx.clip();
 
         // Horizontal 1D axis
         ctx.strokeStyle = palette.axis;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(padL, cy);
-        ctx.lineTo(padL + plotW, cy);
+        ctx.moveTo(0, cy);
+        ctx.lineTo(width, cy);
         ctx.stroke();
 
         // Decision thresholds
@@ -618,8 +800,8 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         for (const thr of sim.askThresholds) {
           const tx = mapX(thr);
           ctx.beginPath();
-          ctx.moveTo(tx, padT + 14);
-          ctx.lineTo(tx, padT + plotH - 8);
+          ctx.moveTo(tx, 26);
+          ctx.lineTo(tx, height - 24);
           ctx.stroke();
         }
         ctx.setLineDash([]);
@@ -627,8 +809,8 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         // Noisy scatter points around 1D axis
         for (const s of sim.noisyScatter) {
           const sx = mapX(s.iVal);
-          const sy = cy + s.qVal * (plotH * 0.36);
-          if (sx < padL - 6 || sx > padL + plotW + 6) continue;
+          const sy = cy + s.qVal * (plotH * 0.36 * zoom);
+          if (sx < -6 || sx > width + 6 || sy < 20 || sy > height - 20) continue;
           ctx.fillStyle = s.isError ? palette.red : palette.emerald;
           ctx.globalAlpha = s.isError ? 0.85 : 0.45;
           ctx.beginPath();
@@ -656,8 +838,9 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
           ctx.font = '10px "JetBrains Mono", monospace';
           ctx.fillText(c.levelOrIndex === 0 ? '0' : `${c.levelOrIndex}A`, cx, cy + 20);
         }
+        ctx.restore();
 
-        // Top summary note
+        // Pinned summary & threshold caption
         ctx.fillStyle = palette.ink;
         ctx.font = 'bold 11px "JetBrains Mono", monospace';
         ctx.textAlign = 'left';
@@ -682,28 +865,33 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         const padB = 34;
         const plotW = width - padL - padR;
         const plotH = height - padT - padB;
-        const barSlot = plotW / sim.orderM;
-        const baseLineY = padT + plotH;
+        const xStart = padL + plotW / 2 + panX - (plotW * zoom) / 2;
+        const barSlot = (plotW * zoom) / sim.orderM;
+        const baseLineY = padT + plotH / 2 + panY + (plotH * zoom) / 2;
 
-        // Mean noisy matched-filter correlator response when sending symbol #0..M-1
         const recentSample = sim.noisyScatter[sim.noisyScatter.length - 1];
         const binVals = recentSample?.toneBinEnergies ?? [];
+
+        const mapCorrY = (v: number) =>
+          baseLineY - Math.max(0, Math.min(1.3, (v + 0.15) / 1.4)) * (plotH * zoom);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padL - 4, 24, plotW + 14, height - 26);
+        ctx.clip();
 
         ctx.strokeStyle = palette.axis;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(padL, padT);
-        ctx.lineTo(padL, baseLineY);
-        ctx.lineTo(padL + plotW, baseLineY);
+        ctx.moveTo(Math.max(padL, xStart), Math.min(baseLineY, padT + (1 - zoom) * plotH * 0.5 + panY));
+        ctx.lineTo(Math.max(padL, xStart), baseLineY);
+        ctx.lineTo(xStart + plotW * zoom, baseLineY);
         ctx.stroke();
-
-        const mapCorrY = (v: number) =>
-          baseLineY - Math.max(0, Math.min(1.3, (v + 0.15) / 1.4)) * plotH;
 
         for (let i = 0; i < sim.constellation.length; i++) {
           const c = sim.constellation[i];
-          const cx = padL + (i + 0.5) * barSlot;
-          const bw = Math.min(40, barSlot * 0.54);
+          const cx = xStart + (i + 0.5) * barSlot;
+          const bw = Math.min(64, barSlot * 0.54);
           const corrVal = binVals[i] ?? (i === 0 ? 1 : 0);
           const topY = mapCorrY(corrVal);
           const isWinner = recentSample?.detectedIndex === i;
@@ -734,6 +922,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
           ctx.font = '9.5px "JetBrains Mono", monospace';
           ctx.fillText(`${c.freqHz.toFixed(1)}Hz`, cx, baseLineY + 25);
         }
+        ctx.restore();
 
         ctx.fillStyle = palette.ink;
         ctx.font = 'bold 11px "JetBrains Mono", monospace';
@@ -743,26 +932,34 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
           padL,
           18
         );
-        ctx.fillStyle = palette.inkMuted;
-        ctx.font = '10px "JetBrains Mono", monospace';
-        ctx.textAlign = 'right';
-        ctx.fillText('1.0', padL - 5, mapCorrY(1.0) + 3);
+        const unitLabelY = mapCorrY(1.0) + 3;
+        if (unitLabelY > 26 && unitLabelY < height - 10) {
+          ctx.fillStyle = palette.inkMuted;
+          ctx.font = '10px "JetBrains Mono", monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText('1.0', padL - 5, unitLabelY);
+        }
         return;
       }
 
       // M-PSK 2D Unit-Circle Constellation
-      const cx = width / 2;
-      const cy = height / 2 + 4;
-      const radiusPx = Math.min(width, height) * 0.34;
+      const cx = width / 2 + panX;
+      const cy = height / 2 + 4 + panY;
+      const radiusPx = Math.min(width, height) * 0.34 * zoom;
 
-      // Axes
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(2, 22, width - 4, height - 42);
+      ctx.clip();
+
+      // Axes extending cleanly across the visible plot
       ctx.strokeStyle = palette.axisMuted;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(cx - radiusPx * 1.32, cy);
-      ctx.lineTo(cx + radiusPx * 1.32, cy);
-      ctx.moveTo(cx, cy - radiusPx * 1.32);
-      ctx.lineTo(cx, cy + radiusPx * 1.32);
+      ctx.moveTo(0, cy);
+      ctx.lineTo(width, cy);
+      ctx.moveTo(cx, 0);
+      ctx.lineTo(cx, height);
       ctx.stroke();
 
       // Unit Circle
@@ -776,6 +973,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
 
       // Angular Decision Wedges (bisectors between points)
       const theta0 = (params.pskPhaseOffsetDeg * Math.PI) / 180;
+      const raySpan = Math.max(width, height, radiusPx * 1.4);
       ctx.strokeStyle = palette.amber;
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 4]);
@@ -784,8 +982,8 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(
-          cx + Math.cos(boundaryAngle) * radiusPx * 1.26,
-          cy - Math.sin(boundaryAngle) * radiusPx * 1.26
+          cx + Math.cos(boundaryAngle) * raySpan,
+          cy - Math.sin(boundaryAngle) * raySpan
         );
         ctx.stroke();
       }
@@ -816,7 +1014,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       for (const s of sim.noisyScatter) {
         const sx = cx + s.iVal * radiusPx;
         const sy = cy - s.qVal * radiusPx;
-        if (sx < 8 || sx > width - 8 || sy < 8 || sy > height - 8) continue;
+        if (sx < -6 || sx > width + 6 || sy < 16 || sy > height - 16) continue;
         ctx.fillStyle = s.isError ? palette.red : palette.emerald;
         ctx.globalAlpha = s.isError ? 0.85 : 0.42;
         ctx.beginPath();
@@ -856,8 +1054,9 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         ctx.textAlign = 'center';
         ctx.fillText(pt.bits, lx, ly + 3);
       }
+      ctx.restore();
 
-      // Top metadata
+      // Pinned top metadata & axis labels
       ctx.fillStyle = palette.ink;
       ctx.font = 'bold 11px "JetBrains Mono", monospace';
       ctx.textAlign = 'left';
@@ -869,8 +1068,12 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       ctx.fillStyle = palette.inkMuted;
       ctx.font = '10px "JetBrains Mono", monospace';
       ctx.textAlign = 'right';
-      ctx.fillText('Q', cx - 6, 18);
-      ctx.fillText('I', width - 10, cy - 6);
+      if (cx > 195 && cx < width - 105) {
+        ctx.fillText('Q', cx - 6, 18);
+      }
+      if (cy > 34 && cy < height - 24) {
+        ctx.fillText('I', width - 10, cy - 6);
+      }
 
       if (hoverPos && minHoverDist < 42 && hoveredPoint) {
         const deg = ((hoveredPoint.phaseRad * 180) / Math.PI) % 360;
@@ -886,7 +1089,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         );
       }
     },
-    [sim, params.pskPhaseOffsetDeg]
+    [sim, params.pskPhaseOffsetDeg, signalSpaceView]
   );
 
   // ==========================================================================
@@ -1264,8 +1467,11 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
             }
             heightClass="h-72 xl:h-[26.5rem]"
             ariaLabel="M-ary constellation and noise scatter"
-            deps={[sim, params.pskPhaseOffsetDeg]}
+            deps={[sim, params.pskPhaseOffsetDeg, signalSpaceView]}
             isGridVisible={isGridVisible}
+            enablePanZoom
+            panZoom={signalSpaceView}
+            onPanZoomChange={setSignalSpaceView}
             onRender={renderConstellation}
             rightMeta={
               <span className="tabular-nums">
@@ -1274,7 +1480,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
             }
             footer={
               <>
-                <span>Green: correct · Red: symbol error (240 AWGN trials)</span>
+                <span>Drag to pan · Scroll to zoom · Double-click to reset</span>
                 <span className="tabular-nums">d_min = {sim.dMin.toFixed(3)}</span>
               </>
             }
@@ -1318,6 +1524,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         {fsActivePanel === 'waveforms' && (
           <LabCanvasCard
             title={`Baseband & Passband Waveforms (${sim.orderM}-${sim.scheme.slice(2)})`}
+            cardClassName="flex-1 min-h-0"
             heightClass="flex-1 min-h-[260px]"
             ariaLabel="Fullscreen waveforms"
             deps={[sim, playbackState, fsActivePanel]}
@@ -1329,6 +1536,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         {fsActivePanel === 'spectrum' && (
           <LabCanvasCard
             title="Passband Magnitude Spectrum |S(f)|"
+            cardClassName="flex-1 min-h-0"
             heightClass="flex-1 min-h-[260px]"
             ariaLabel="Fullscreen spectrum"
             deps={[sim, spectrumMode, fsActivePanel]}
@@ -1339,16 +1547,29 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         {fsActivePanel === 'constellation' && (
           <LabCanvasCard
             title={`${sim.orderM}-${sim.scheme.slice(2)} Signal Space`}
+            cardClassName="flex-1 min-h-0"
             heightClass="flex-1 min-h-[260px]"
             ariaLabel="Fullscreen constellation"
-            deps={[sim, params.pskPhaseOffsetDeg, fsActivePanel]}
+            deps={[sim, params.pskPhaseOffsetDeg, signalSpaceView, fsActivePanel]}
             isGridVisible={isGridVisible}
+            enablePanZoom
+            panZoom={signalSpaceView}
+            onPanZoomChange={setSignalSpaceView}
             onRender={renderConstellation}
+            footer={
+              <>
+                <span>Drag to pan · Scroll to zoom · Double-click to reset</span>
+                <span className="tabular-nums">d_min = {sim.dMin.toFixed(3)}</span>
+              </>
+            }
           />
         )}
       </div>
 
-      <DraggableFullscreenControls>
+      <DraggableFullscreenControls
+        variant="docked"
+        className="bg-white/95 backdrop-blur-sm border border-[#E6E4DD] rounded-lg px-3 py-2 shadow-md shrink-0"
+      >
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
           <div className="flex items-center gap-1">
             {(['M-ASK', 'M-FSK', 'M-PSK'] as MaryScheme[]).map((sch) => (
