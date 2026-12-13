@@ -93,7 +93,7 @@ export const ModuleExplorer: React.FC<ModuleExplorerProps> = ({
               ? 'Seven connected areas of signal analysis, each with its own workspace.'
               : activeChapterTab === 'am'
               ? 'Seven connected areas of modulation & demodulation, each with its own workspace.'
-              : 'Eight Chapter 5 digital modulation & signal conversion labs (3.1–3.8).'}
+              : 'Six Chapter 5 digital modulation & signal conversion labs (3.1–3.6).'}
           </p>
         </div>
 
@@ -146,7 +146,7 @@ export const ModuleExplorer: React.FC<ModuleExplorerProps> = ({
           >
             <Cpu className="w-3.5 h-3.5 shrink-0" />
             <span>Digital Modulation</span>
-            <span className="text-[10px] text-[#A8A69E] font-normal">3.1–3.8</span>
+            <span className="text-[10px] text-[#A8A69E] font-normal">3.1–3.6</span>
           </button>
         </div>
       </div>

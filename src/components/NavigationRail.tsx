@@ -246,7 +246,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                     ? 'bg-[#FBF4F0] text-[#C85A32] border border-[#C85A32]/40 shadow-2xs'
                     : 'text-[#75736E] hover:text-[#1A1917] hover:bg-[#FAF9F6]'
                 }`}
-                title="Digital Modulation & Conversion (3.1–3.8)"
+                title="Digital Modulation & Conversion (3.1–3.6)"
                 aria-label="Digital Modulation & Conversion"
               >
                 <Cpu className="w-4 h-4" />
@@ -600,7 +600,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                   </span>
                 </div>
                 <span className="text-[9px] font-mono text-[#A8A69E] shrink-0 ml-1">
-                  01–08
+                  01–06
                 </span>
               </button>
             )}
@@ -900,7 +900,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                     ? 'Signals & Processes (01–07)'
                     : activeChapter === 'am'
                     ? 'Modulation/Demodulation (01–07)'
-                    : 'Digital Modulation (01–08)'}
+                    : 'Digital Modulation (01–06)'}
                 </div>
 
                 <nav className="flex flex-col gap-1" aria-label="Mobile Module Items">

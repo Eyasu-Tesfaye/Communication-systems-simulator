@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,6 +15,8 @@ import {
   Crosshair,
   Activity,
   Trash2,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { DIGITAL_MODULES } from '../../data/modules';
 import { DigitalLabProps } from './types';
@@ -54,8 +57,38 @@ import {
 } from './binaryPassbandPlots';
 
 // ============================================================================
-// Reusable High-DPI Canvas Card (Supports Locked Side-by-Side Flex Heights)
+// Reusable High-DPI Canvas Card (Supports Locked Side-by-Side Flex Heights,
+// Full-Screen Expand/Collapse, and Direct Mouse/Touch Zoom & Pan when Expanded)
 // ============================================================================
+
+interface CanvasCameraTransform {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
+const IDENTITY_TRANSFORM: CanvasCameraTransform = { scale: 1, tx: 0, ty: 0 };
+const MAX_EXPANDED_ZOOM = 12;
+
+function clampTransform(
+  scale: number,
+  tx: number,
+  ty: number,
+  width: number,
+  height: number
+): CanvasCameraTransform {
+  const clampedScale = Math.min(MAX_EXPANDED_ZOOM, Math.max(1, scale));
+  if (clampedScale <= 1.005 || width <= 0 || height <= 0) {
+    return IDENTITY_TRANSFORM;
+  }
+  const minTx = width * (1 - clampedScale);
+  const minTy = height * (1 - clampedScale);
+  return {
+    scale: clampedScale,
+    tx: Math.min(0, Math.max(minTx, tx)),
+    ty: Math.min(0, Math.max(minTy, ty)),
+  };
+}
 
 interface PassbandPlotCardProps {
   title: string;
@@ -91,9 +124,33 @@ const PassbandPlotCard: React.FC<PassbandPlotCardProps> = ({
   footerLegend,
 }) => {
   const { isDark } = useTheme();
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [transform, setTransform] = useState<CanvasCameraTransform>(IDENTITY_TRANSFORM);
+  const [isPanning, setIsPanning] = useState(false);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const renderRef = useRef(onRenderCanvas);
   renderRef.current = onRenderCanvas;
+  const transformRef = useRef<CanvasCameraTransform>(transform);
+  transformRef.current = transform;
+
+  const isZoomed = transform.scale > 1.005;
+
+  const resetZoomPan = useCallback(() => {
+    setTransform(IDENTITY_TRANSFORM);
+  }, []);
+
+  const handleExpand = useCallback(() => {
+    setTransform(IDENTITY_TRANSFORM);
+    setIsExpanded(true);
+  }, []);
+
+  const handleCollapse = useCallback(() => {
+    setIsExpanded(false);
+    setTransform(IDENTITY_TRANSFORM);
+    setIsPanning(false);
+  }, []);
 
   const paint = useCallback(() => {
     const canvas = canvasRef.current;
@@ -114,17 +171,33 @@ const PassbandPlotCard: React.FC<PassbandPlotCardProps> = ({
     }
 
     const palette = getCanvasTheme(isDark);
+    const cam = isExpanded
+      ? clampTransform(
+          transformRef.current.scale,
+          transformRef.current.tx,
+          transformRef.current.ty,
+          width,
+          height
+        )
+      : IDENTITY_TRANSFORM;
+
     ctx.save();
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
+    if (cam.scale > 1.005) {
+      ctx.translate(cam.tx, cam.ty);
+      ctx.scale(cam.scale, cam.scale);
+    }
     renderRef.current(ctx, width, height, palette, isDark);
     ctx.restore();
-  }, [isDark]);
+  }, [isDark, isExpanded]);
 
   useEffect(() => {
     paint();
+    const rafId = window.requestAnimationFrame(() => paint());
+    return () => window.cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paint, ...deps]);
+  }, [paint, isExpanded, transform, ...deps]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -132,35 +205,270 @@ const PassbandPlotCard: React.FC<PassbandPlotCardProps> = ({
     const observer = new ResizeObserver(() => paint());
     observer.observe(canvas);
     return () => observer.disconnect();
-  }, [paint]);
+  }, [paint, isExpanded]);
 
-  return (
+  // Lock page scroll & handle Escape key while expanded
+  useEffect(() => {
+    if (!isExpanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleCollapse();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isExpanded, handleCollapse]);
+
+  // Direct wheel/trackpad & touch pinch/pan gestures active ONLY while expanded
+  useEffect(() => {
+    if (!isExpanded) return;
+    const el = stageRef.current;
+    if (!el) return;
+
+    const touchState = {
+      mode: 'none' as 'none' | 'pan' | 'pinch',
+      startClientX: 0,
+      startClientY: 0,
+      startDist: 1,
+      startMidX: 0,
+      startMidY: 0,
+      startTransform: IDENTITY_TRANSFORM,
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const clampedDelta = Math.max(-160, Math.min(160, e.deltaY));
+      const sensitivity = e.ctrlKey ? 0.011 : 0.0022;
+      const factor = Math.exp(-clampedDelta * sensitivity);
+
+      setTransform((cur) => {
+        const nextScale = Math.min(MAX_EXPANDED_ZOOM, Math.max(1, cur.scale * factor));
+        const worldX = (mx - cur.tx) / cur.scale;
+        const worldY = (my - cur.ty) / cur.scale;
+        const nextTx = mx - worldX * nextScale;
+        const nextTy = my - worldY * nextScale;
+        return clampTransform(nextScale, nextTx, nextTy, rect.width, rect.height);
+      });
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      const rect = el.getBoundingClientRect();
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+        const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+        const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+        touchState.mode = 'pinch';
+        touchState.startDist = dist;
+        touchState.startMidX = midX;
+        touchState.startMidY = midY;
+        touchState.startTransform = transformRef.current;
+      } else if (e.touches.length === 1 && transformRef.current.scale > 1.005) {
+        touchState.mode = 'pan';
+        touchState.startClientX = e.touches[0].clientX;
+        touchState.startClientY = e.touches[0].clientY;
+        touchState.startTransform = transformRef.current;
+      } else {
+        touchState.mode = 'none';
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      if (touchState.mode === 'pinch' && e.touches.length === 2) {
+        e.preventDefault();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const dist = Math.max(10, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
+        const curMidX = (t0.clientX + t1.clientX) / 2 - rect.left;
+        const curMidY = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+        const st = touchState.startTransform;
+        const nextScale = Math.min(
+          MAX_EXPANDED_ZOOM,
+          Math.max(1, st.scale * (dist / touchState.startDist))
+        );
+        const worldX = (touchState.startMidX - st.tx) / st.scale;
+        const worldY = (touchState.startMidY - st.ty) / st.scale;
+        const nextTx = curMidX - worldX * nextScale;
+        const nextTy = curMidY - worldY * nextScale;
+
+        setTransform(clampTransform(nextScale, nextTx, nextTy, rect.width, rect.height));
+      } else if (touchState.mode === 'pan' && e.touches.length === 1) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - touchState.startClientX;
+        const dy = e.touches[0].clientY - touchState.startClientY;
+        const st = touchState.startTransform;
+        setTransform(clampTransform(st.scale, st.tx + dx, st.ty + dy, rect.width, rect.height));
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 1 && transformRef.current.scale > 1.005) {
+        touchState.mode = 'pan';
+        touchState.startClientX = e.touches[0].clientX;
+        touchState.startClientY = e.touches[0].clientY;
+        touchState.startTransform = transformRef.current;
+      } else {
+        touchState.mode = 'none';
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+    el.addEventListener('touchcancel', onTouchEnd);
+
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [isExpanded]);
+
+  // Mouse drag-to-pan when expanded & zoomed
+  const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isExpanded || e.button !== 0 || transformRef.current.scale <= 1.005) return;
+    const el = stageRef.current;
+    if (!el) return;
+
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startTransform = transformRef.current;
+    setIsPanning(true);
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const rect = el.getBoundingClientRect();
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      setTransform(
+        clampTransform(
+          startTransform.scale,
+          startTransform.tx + dx,
+          startTransform.ty + dy,
+          rect.width,
+          rect.height
+        )
+      );
+    };
+
+    const onMouseUp = () => {
+      setIsPanning(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
+  const renderCardContent = (expanded: boolean) => (
     <div
-      className={`bg-white rounded-lg border border-[#E6E4DD] p-3 sm:p-3.5 shadow-xs flex flex-col gap-2 min-w-0 ${
-        isSideBySide ? `${sideFlexClass} lg:min-h-0 lg:overflow-hidden` : ''
-      }`}
+      className={
+        expanded
+          ? 'w-full h-full bg-white rounded-xl border border-[#E6E4DD] shadow-2xl p-4 sm:p-5 flex flex-col gap-2.5 overflow-hidden'
+          : `bg-white rounded-lg border border-[#E6E4DD] p-3 sm:p-3.5 shadow-xs flex flex-col gap-2 min-w-0 ${
+              isSideBySide ? `${sideFlexClass} lg:min-h-0 lg:overflow-hidden` : ''
+            }`
+      }
+      onClick={expanded ? (e) => e.stopPropagation() : undefined}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-xs font-mono font-bold tracking-wide text-[#1A1917] truncate">
+          <h2
+            className={`${
+              expanded ? 'text-sm' : 'text-xs'
+            } font-mono font-bold tracking-wide text-[#1A1917] truncate`}
+          >
             {title}
           </h2>
           {subtitle && (
-            <span className="text-[11px] font-mono text-[#75736E] truncate hidden sm:inline">
+            <span
+              className={`text-[11px] font-mono text-[#75736E] truncate ${
+                expanded ? 'hidden md:inline' : 'hidden sm:inline'
+              }`}
+            >
               {subtitle}
             </span>
           )}
         </div>
-        {rightMeta && (
-          <span className="text-[11px] font-mono text-[#585651] tabular-nums shrink-0">
-            {rightMeta}
-          </span>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {rightMeta && (
+            <span className="text-[11px] font-mono text-[#585651] tabular-nums shrink-0">
+              {rightMeta}
+            </span>
+          )}
+          {expanded && isZoomed && (
+            <button
+              type="button"
+              onClick={resetZoomPan}
+              title="Reset zoom and pan (or double-click diagram)"
+              aria-label="Reset zoom and pan"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono font-semibold bg-[#FBF4F0] text-[#C85A32] border border-[#C85A32]/30 hover:bg-[#C85A32] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{transform.scale.toFixed(1)}× · Reset</span>
+            </button>
+          )}
+          {expanded ? (
+            <button
+              type="button"
+              onClick={handleCollapse}
+              title="Collapse diagram"
+              aria-label="Collapse diagram"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-mono font-semibold bg-[#1A1917] text-white border border-[#1A1917] hover:bg-[#C85A32] hover:border-[#C85A32] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Collapse</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleExpand}
+              title="Expand diagram"
+              aria-label="Expand diagram"
+              className="p-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] text-[#585651] hover:text-[#C85A32] hover:border-[#C85A32]/40 transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div
+        ref={expanded ? stageRef : undefined}
+        onMouseDown={expanded ? handleStageMouseDown : undefined}
+        onDoubleClick={expanded && isZoomed ? resetZoomPan : undefined}
         className={`relative w-full ${
-          isSideBySide ? 'h-52 lg:flex-1 lg:min-h-[120px]' : stackedHeightClass
+          expanded
+            ? `flex-1 min-h-0 select-none touch-none ${
+                isPanning ? 'cursor-grabbing' : isZoomed ? 'cursor-grab' : 'cursor-default'
+              }`
+            : isSideBySide
+            ? 'h-52 lg:flex-1 lg:min-h-[120px]'
+            : stackedHeightClass
         } bg-[#FAF9F6] rounded-md border border-[#E6E4DD] overflow-hidden`}
       >
         <canvas
@@ -177,8 +485,56 @@ const PassbandPlotCard: React.FC<PassbandPlotCardProps> = ({
           {footerLegend}
         </div>
       )}
+
+      {expanded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono text-[#75736E] pt-1 border-t border-[#E6E4DD]/80 shrink-0">
+          <span>Scroll or pinch to zoom · Drag to pan when zoomed · Double-click to reset</span>
+          <span>Press Esc or click backdrop to collapse</span>
+        </div>
+      )}
     </div>
   );
+
+  if (isExpanded && typeof document !== 'undefined') {
+    return (
+      <>
+        <div
+          className={`bg-[#FAF9F6]/70 rounded-lg border border-dashed border-[#D9D7CE] p-3 sm:p-3.5 flex flex-col items-center justify-center gap-2 text-center min-w-0 ${
+            isSideBySide ? `${sideFlexClass} lg:min-h-0` : stackedHeightClass
+          }`}
+        >
+          <span className="text-xs font-mono font-semibold text-[#75736E]">
+            {title} — Expanded Full Screen
+          </span>
+          <button
+            type="button"
+            onClick={handleCollapse}
+            title="Collapse diagram"
+            aria-label="Collapse diagram"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-mono font-semibold bg-white text-[#1A1917] border border-[#E6E4DD] hover:border-[#C85A32]/40 hover:text-[#C85A32] transition-colors cursor-pointer"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            <span>Collapse diagram</span>
+          </button>
+        </div>
+
+        {createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${title} expanded view`}
+            className="fixed inset-0 z-50 bg-[#1A1917]/55 backdrop-blur-[2px] p-3 sm:p-5 flex items-center justify-center"
+            onClick={handleCollapse}
+          >
+            {renderCardContent(true)}
+          </div>,
+          document.body
+        )}
+      </>
+    );
+  }
+
+  return renderCardContent(false);
 };
 
 // ============================================================================
