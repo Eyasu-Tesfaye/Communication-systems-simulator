@@ -12,6 +12,8 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { DIGITAL_MODULES } from '../../data/modules';
 import { DigitalLabShell } from './DigitalLabShell';
@@ -30,15 +32,29 @@ import { useTheme, getCanvasTheme, CanvasThemePalette } from '../../context/Them
 
 type SpectrumDisplayMode = 'db' | 'linear';
 
+interface PanZoomState {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+const DEFAULT_PAN_ZOOM: PanZoomState = { zoom: 1, panX: 0, panY: 0 };
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 6;
+
 interface QamCanvasCardProps {
   title: string;
   subtitle?: string;
   rightMeta?: React.ReactNode;
   heightClass: string;
+  cardClassName?: string;
   ariaLabel: string;
   deps: unknown[];
   isGridVisible: boolean;
   registerLivePainter?: (fn: () => void) => () => void;
+  enablePanZoom?: boolean;
+  panZoom?: PanZoomState;
+  onPanZoomChange?: React.Dispatch<React.SetStateAction<PanZoomState>>;
   onRender: (
     ctx: CanvasRenderingContext2D,
     width: number,
@@ -55,10 +71,14 @@ const QamCanvasCard: React.FC<QamCanvasCardProps> = ({
   subtitle,
   rightMeta,
   heightClass,
+  cardClassName = '',
   ariaLabel,
   deps,
   isGridVisible,
   registerLivePainter,
+  enablePanZoom = false,
+  panZoom = DEFAULT_PAN_ZOOM,
+  onPanZoomChange,
   onRender,
   footer,
 }) => {
@@ -67,6 +87,18 @@ const QamCanvasCard: React.FC<QamCanvasCardProps> = ({
   const renderRef = useRef(onRender);
   renderRef.current = onRender;
   const hoverPosRef = useRef<{ x: number; y: number } | null>(null);
+  const panZoomRef = useRef<PanZoomState>(panZoom);
+  panZoomRef.current = panZoom;
+  const onPanZoomChangeRef = useRef(onPanZoomChange);
+  onPanZoomChangeRef.current = onPanZoomChange;
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   const paint = useCallback(() => {
     const canvas = canvasRef.current;
@@ -132,9 +164,70 @@ const QamCanvasCard: React.FC<QamCanvasCardProps> = ({
     return registerLivePainter(paint);
   }, [registerLivePainter, paint]);
 
+  useEffect(() => {
+    if (!enablePanZoom) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      const updater = onPanZoomChangeRef.current;
+      if (!updater) return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const zoomMultiplier = Math.exp(-e.deltaY * 0.0015);
+      updater((prev) => {
+        const zNew = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev.zoom * zoomMultiplier));
+        const factor = zNew / prev.zoom;
+        const dxCenter = mx - rect.width / 2;
+        const dyCenter = my - rect.height / 2;
+        return {
+          zoom: zNew,
+          panX: dxCenter - (dxCenter - prev.panX) * factor,
+          panY: dyCenter - (dyCenter - prev.panY) * factor,
+        };
+      });
+    };
+
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', handleWheel);
+  }, [enablePanZoom]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!enablePanZoom || e.button !== 0 || !onPanZoomChangeRef.current) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: panZoomRef.current.panX,
+      startPanY: panZoomRef.current.panY,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDragging(true);
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+
+    if (enablePanZoom && dragRef.current && dragRef.current.pointerId === e.pointerId) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 2) {
+        hoverPosRef.current = null;
+      }
+      const nextPanX = dragRef.current.startPanX + dx;
+      const nextPanY = dragRef.current.startPanY + dy;
+      onPanZoomChangeRef.current?.((prev) => ({
+        ...prev,
+        panX: nextPanX,
+        panY: nextPanY,
+      }));
+      return;
+    }
+
     hoverPosRef.current = {
       x: Math.max(0, Math.min(rect.width, e.clientX - rect.left)),
       y: Math.max(0, Math.min(rect.height, e.clientY - rect.top)),
@@ -142,15 +235,45 @@ const QamCanvasCard: React.FC<QamCanvasCardProps> = ({
     paint();
   };
 
+  const endDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current && dragRef.current.pointerId === e.pointerId) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      dragRef.current = null;
+      setIsDragging(false);
+    }
+  };
+
   const handlePointerLeave = () => {
-    if (hoverPosRef.current !== null) {
+    if (!dragRef.current && hoverPosRef.current !== null) {
       hoverPosRef.current = null;
       paint();
     }
   };
 
+  const handleDoubleClick = () => {
+    if (!enablePanZoom) return;
+    onPanZoomChangeRef.current?.(DEFAULT_PAN_ZOOM);
+  };
+
+  const handleStepZoom = (factor: number) => {
+    onPanZoomChangeRef.current?.((prev) => {
+      const zNew = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev.zoom * factor));
+      const scaleChange = zNew / prev.zoom;
+      return {
+        zoom: zNew,
+        panX: prev.panX * scaleChange,
+        panY: prev.panY * scaleChange,
+      };
+    });
+  };
+
+  const isViewModified =
+    Math.abs(panZoom.zoom - 1) > 0.01 || Math.abs(panZoom.panX) > 1 || Math.abs(panZoom.panY) > 1;
+
   return (
-    <div className="bg-white rounded-lg border border-[#E6E4DD] p-3 shadow-xs flex flex-col gap-2 min-w-0">
+    <div className={`bg-white rounded-lg border border-[#E6E4DD] p-3 shadow-xs flex flex-col gap-2 min-w-0 ${cardClassName}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#E6E4DD]">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-xs font-mono font-bold uppercase tracking-wide text-[#1A1917] truncate">
@@ -174,11 +297,58 @@ const QamCanvasCard: React.FC<QamCanvasCardProps> = ({
       >
         <canvas
           ref={canvasRef}
+          onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
           onPointerLeave={handlePointerLeave}
-          className="absolute inset-0 w-full h-full block cursor-crosshair touch-none"
+          onDoubleClick={handleDoubleClick}
+          className={`absolute inset-0 w-full h-full block touch-none ${
+            enablePanZoom ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-crosshair'
+          }`}
           aria-label={ariaLabel}
         />
+
+        {enablePanZoom && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute top-2 right-2 z-10 flex items-center gap-0.5 rounded-md border border-[#E6E4DD] bg-white/90 px-1 py-0.5 text-[10px] font-mono text-[#1A1917] shadow-xs backdrop-blur-xs"
+          >
+            <button
+              type="button"
+              onClick={() => handleStepZoom(1 / 1.25)}
+              title="Zoom out"
+              aria-label="Zoom out constellation"
+              className="p-1 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer"
+            >
+              <ZoomOut className="w-3 h-3" />
+            </button>
+            <span className="px-1 tabular-nums text-[#585651] select-none min-w-[34px] text-center">
+              {panZoom.zoom.toFixed(1)}×
+            </span>
+            <button
+              type="button"
+              onClick={() => handleStepZoom(1.25)}
+              title="Zoom in"
+              aria-label="Zoom in constellation"
+              className="p-1 rounded hover:bg-[#FAF9F6] text-[#585651] hover:text-[#1A1917] cursor-pointer"
+            >
+              <ZoomIn className="w-3 h-3" />
+            </button>
+            {isViewModified && (
+              <button
+                type="button"
+                onClick={() => onPanZoomChangeRef.current?.(DEFAULT_PAN_ZOOM)}
+                title="Reset pan & zoom (or double-click)"
+                aria-label="Reset pan and zoom"
+                className="ml-0.5 pl-1 pr-1.5 py-0.5 border-l border-[#E6E4DD] flex items-center gap-0.5 text-[#C85A32] hover:bg-[#FAF9F6] font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {footer && (
@@ -210,6 +380,7 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isFsExtraOpen, setIsFsExtraOpen] = useState<boolean>(false);
   const [fsActivePanel, setFsActivePanel] = useState<'constellation' | 'waveforms' | 'spectrum'>('constellation');
+  const [constellationView, setConstellationView] = useState<PanZoomState>(DEFAULT_PAN_ZOOM);
 
   const animOffsetRef = useRef<number>(0);
   const paintersRef = useRef<Set<() => void>>(new Set());
@@ -263,6 +434,7 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
     setParams(DEFAULT_QPSK_QAM_PARAMS);
     setBitDraft(DEFAULT_QPSK_QAM_PARAMS.bitSequence);
     setPlaybackState('paused');
+    setConstellationView(DEFAULT_PAN_ZOOM);
     animOffsetRef.current = 0;
   };
 
@@ -543,21 +715,27 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
       _isDark: boolean,
       hoverPos: { x: number; y: number } | null
     ) => {
-      const cx = width / 2;
-      const cy = height / 2 + 4;
+      const { zoom, panX, panY } = constellationView;
+      const cx = width / 2 + panX;
+      const cy = height / 2 + 4 + panY;
       const halfSpanNorm = 1.45; // ±1.45 covers E[|a_k|^2]=1 square grids cleanly
-      const scale = Math.min(width, height) * 0.40 / halfSpanNorm;
+      const scale = (Math.min(width, height) * 0.40 / halfSpanNorm) * zoom;
       const mapX = (iVal: number) => cx + iVal * scale;
       const mapY = (qVal: number) => cy - qVal * scale;
 
-      // Primary I & Q Axes
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(2, 22, width - 4, height - 42);
+      ctx.clip();
+
+      // Primary I & Q Axes spanning full viewport
       ctx.strokeStyle = palette.axisMuted;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(mapX(-1.38), cy);
-      ctx.lineTo(mapX(1.38), cy);
-      ctx.moveTo(cx, mapY(1.38));
-      ctx.lineTo(cx, mapY(-1.38));
+      ctx.moveTo(0, cy);
+      ctx.lineTo(width, cy);
+      ctx.moveTo(cx, 0);
+      ctx.lineTo(cx, height);
       ctx.stroke();
 
       // Unit-energy E_s = 1 reference circle
@@ -569,7 +747,7 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Square QAM Decision Boundaries (dashed amber grid)
+      // Square QAM Decision Boundaries (dashed amber grid across visible bounds)
       ctx.strokeStyle = palette.amber;
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
@@ -577,10 +755,10 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
         const bx = mapX(b);
         const by = mapY(b);
         ctx.beginPath();
-        ctx.moveTo(bx, mapY(1.3));
-        ctx.lineTo(bx, mapY(-1.3));
-        ctx.moveTo(mapX(-1.3), by);
-        ctx.lineTo(mapX(1.3), by);
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx, height);
+        ctx.moveTo(0, by);
+        ctx.lineTo(width, by);
         ctx.stroke();
       }
       ctx.setLineDash([]);
@@ -629,7 +807,7 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
       for (const s of sim.noisyScatter) {
         const sx = mapX(s.iVal);
         const sy = mapY(s.qVal);
-        if (sx < 6 || sx > width - 6 || sy < 6 || sy > height - 6) continue;
+        if (sx < -6 || sx > width + 6 || sy < 16 || sy > height - 16) continue;
         ctx.fillStyle = s.isError ? palette.red : palette.emerald;
         ctx.globalAlpha = s.isError ? 0.85 : 0.4;
         ctx.beginPath();
@@ -667,8 +845,8 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
         ctx.fill();
         ctx.stroke();
 
-        // Render bit codewords for QPSK (4) and 16-QAM (16), or hovered state in 64-QAM
-        if (sim.orderM <= 16 || isHovered) {
+        // Render bit codewords for QPSK (4), 16-QAM (16), zoomed 64-QAM, or hovered state
+        if (sim.orderM <= 16 || zoom >= 1.85 || isHovered) {
           ctx.fillStyle = palette.ink;
           ctx.font =
             sim.orderM === 4
@@ -678,8 +856,9 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
           ctx.fillText(pt.bits, px, py - 9);
         }
       }
+      ctx.restore();
 
-      // Header & Axis Labels
+      // Pinned Header & Axis Labels
       ctx.fillStyle = palette.ink;
       ctx.font = 'bold 11px "JetBrains Mono", monospace';
       ctx.textAlign = 'left';
@@ -692,8 +871,12 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
       ctx.fillStyle = palette.inkMuted;
       ctx.font = '10px "JetBrains Mono", monospace';
       ctx.textAlign = 'right';
-      ctx.fillText('Q', cx - 6, 17);
-      ctx.fillText('I', width - 10, cy - 6);
+      if (cx > 235 && cx < width - 105) {
+        ctx.fillText('Q', cx - 6, 17);
+      }
+      if (cy > 34 && cy < height - 24) {
+        ctx.fillText('I', width - 10, cy - 6);
+      }
 
       if (hoverPos && minDist < 34) {
         ctx.fillStyle = palette.ink;
@@ -720,7 +903,7 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
         );
       }
     },
-    [sim, params.grayCoded, params.equalEsComparison]
+    [sim, params.grayCoded, params.equalEsComparison, constellationView]
   );
 
   // ==========================================================================
@@ -1055,8 +1238,11 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
             title={`Interactive 2D Constellation (${sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`})`}
             heightClass="h-72 xl:h-[26.5rem]"
             ariaLabel="Interactive 2D QPSK and QAM constellation"
-            deps={[sim, params.grayCoded, params.equalEsComparison]}
+            deps={[sim, params.grayCoded, params.equalEsComparison, constellationView]}
             isGridVisible={isGridVisible}
+            enablePanZoom
+            panZoom={constellationView}
+            onPanZoomChange={setConstellationView}
             onRender={renderConstellation}
             rightMeta={
               <span className="tabular-nums">
@@ -1068,7 +1254,7 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
                 <span>
                   {params.equalEsComparison && sim.orderM > 4
                     ? `Equal-E_s QPSK SER=${formatSciProb(sim.qpskRefSer)} · Emp SER=${formatSciProb(sim.empiricalSer)}`
-                    : `Hover any point to inspect codeword & E=|a|² · Emp BER=${formatSciProb(sim.empiricalBer)}`}
+                    : `Drag to pan · Scroll to zoom · Emp BER=${formatSciProb(sim.empiricalBer)}`}
                 </span>
                 <span className="tabular-nums">E[|a_k|²] = {sim.avgEnergy.toFixed(2)}</span>
               </>
@@ -1113,16 +1299,27 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
         {fsActivePanel === 'constellation' && (
           <QamCanvasCard
             title={`Interactive 2D Constellation (${sim.orderM === 4 ? 'QPSK' : `${sim.orderM}-QAM`})`}
+            cardClassName="flex-1 min-h-0"
             heightClass="flex-1 min-h-[260px]"
             ariaLabel="Fullscreen constellation"
-            deps={[sim, params.grayCoded, params.equalEsComparison, fsActivePanel]}
+            deps={[sim, params.grayCoded, params.equalEsComparison, constellationView, fsActivePanel]}
             isGridVisible={isGridVisible}
+            enablePanZoom
+            panZoom={constellationView}
+            onPanZoomChange={setConstellationView}
             onRender={renderConstellation}
+            footer={
+              <>
+                <span>Drag to pan · Scroll to zoom · Double-click to reset</span>
+                <span className="tabular-nums">E[|a_k|²] = {sim.avgEnergy.toFixed(2)}</span>
+              </>
+            }
           />
         )}
         {fsActivePanel === 'waveforms' && (
           <QamCanvasCard
             title="Quadrature Baseband I(t), Q(t) & Passband s(t)"
+            cardClassName="flex-1 min-h-0"
             heightClass="flex-1 min-h-[260px]"
             ariaLabel="Fullscreen quadrature waveforms"
             deps={[sim, playbackState, fsActivePanel]}
@@ -1134,6 +1331,7 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
         {fsActivePanel === 'spectrum' && (
           <QamCanvasCard
             title="Passband Magnitude Spectrum |S(f)|"
+            cardClassName="flex-1 min-h-0"
             heightClass="flex-1 min-h-[260px]"
             ariaLabel="Fullscreen spectrum"
             deps={[sim, spectrumMode, params.carrierFreqHz, fsActivePanel]}
@@ -1143,7 +1341,10 @@ export const Module3_8_QpskQam: React.FC<DigitalLabProps> = ({
         )}
       </div>
 
-      <DraggableFullscreenControls>
+      <DraggableFullscreenControls
+        variant="docked"
+        className="bg-white/95 backdrop-blur-sm border border-[#E6E4DD] rounded-lg px-3 py-2 shadow-md shrink-0"
+      >
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
           <div className="flex items-center gap-1">
             <button

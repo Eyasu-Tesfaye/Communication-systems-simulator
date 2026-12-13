@@ -40,7 +40,7 @@ import {
   Module2_7_AudioComparison,
 } from './modules/am';
 
-// Digital Modulation & Signal Conversion Modules (3.1 – 3.6):
+// Digital Modulation & Signal Conversion Modules (3.1 – 3.8):
 import {
   Module3_1_Sampling,
   Module3_2_PulseModulation,
@@ -48,6 +48,8 @@ import {
   Module3_4_LineCoding,
   Module3_5_IQConstellation,
   Module3_6_BinaryPassband,
+  Module3_7_MaryPassband,
+  Module3_8_QpskQam,
 } from './modules/digital';
 
 export default function App() {
@@ -190,7 +192,7 @@ export default function App() {
         return;
       }
 
-      if (e.key >= '1' && e.key <= '7' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key >= '1' && e.key <= '8' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         const num = parseInt(e.key, 10);
         if (activeChapter === 'am') {
@@ -201,7 +203,7 @@ export default function App() {
           if (num >= 1 && num <= DIGITAL_MODULES.length) {
             handleSelectDigitalSubTopic(DIGITAL_MODULES[num - 1].id);
           }
-        } else {
+        } else if (num >= 1 && num <= MODULES.length) {
           handleSelectModuleNumber(num);
         }
       } else if (e.key === '[' || (e.altKey && e.key === 'ArrowLeft')) {
@@ -444,6 +446,24 @@ export default function App() {
       case '06':
         return (
           <Module3_6_BinaryPassband
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      case 'mary-passband':
+      case '3.7':
+      case '07':
+        return (
+          <Module3_7_MaryPassband
+            onNavigateHome={handleNavigateHome}
+            onNavigateModule={handleCrossChapterNavigate}
+          />
+        );
+      case 'qpsk-qam':
+      case '3.8':
+      case '08':
+        return (
+          <Module3_8_QpskQam
             onNavigateHome={handleNavigateHome}
             onNavigateModule={handleCrossChapterNavigate}
           />

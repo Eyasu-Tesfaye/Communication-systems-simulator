@@ -621,6 +621,62 @@ export const DIGITAL_MODULES: DigitalSubTopic[] = [
       'AWGN E_b/N_0 & Threshold Detection',
       'Waterfall BER & 10,000-Bit Monte Carlo'
     ]
+  },
+  {
+    id: 'mary-passband',
+    code: '07',
+    moduleNumber: '3.7',
+    index: '07',
+    filename: 'Module3_7_MaryPassband.tsx',
+    name: 'M-ASK, M-FSK & M-PSK Lab',
+    shortName: 'M-ASK / FSK / PSK',
+    chapterRef: 'Chapter 5 · pp. 58–63',
+    path: '/digital/mary-passband',
+    legacyPaths: ['/mary-passband', '/m-ask', '/m-fsk', '/m-psk', '/digital/3.7', '/3.7', '/module-3.7'],
+    description: 'Interactive M-ary passband lab comparing M-ASK, M-FSK, and M-PSK across multi-bit grouping (m = log₂ M), bandwidth, spectral efficiency η = Rb/B, signal-space geometry, and AWGN symbol-error performance.',
+    tag: 'M-ASK · M-FSK · M-PSK Lab',
+    topics: [
+      'M-ASK Multi-Level Amplitude Mapping {0, A, …, (M−1)A}, ML Thresholds & E[a_k²]',
+      'M-FSK Orthogonal Tone Bank f_i = f_c + (2i − M + 1)Δf & Bandwidth Expansion with M',
+      'M-PSK Unit-Circle Phase States e^{j(θ₀+2πi/M)}, Chord Distance d_min = 2sin(π/M) & Scatter'
+    ],
+    formula: 'R_b = (\\log_2 M)\\, R_s, \\quad \\eta = \\frac{R_b}{B}, \\quad d_{\\min,\\text{PSK}} = 2\\sin\\!\\left(\\frac{\\pi}{M}\\right)',
+    formulaLabel: 'M-ary Bit Grouping, Spectral Efficiency & Unit-Circle Distance',
+    keywords: ['m-ask', 'm-fsk', 'm-psk', '4-ask', '8-psk', 'm-ary', 'spectral efficiency', 'symbol rate', 'd_min', 'tone spacing'],
+    parameterHighlights: [
+      'Modulation Family (M-ASK / M-FSK / M-PSK)',
+      'Order M (2, 4, 8, 16), R_s, f_c & Roll-off α',
+      'Editable Bit Grouping m = log₂ M',
+      'AWGN SNR & Signal-Space Scatter'
+    ]
+  },
+  {
+    id: 'qpsk-qam',
+    code: '08',
+    moduleNumber: '3.8',
+    index: '08',
+    filename: 'Module3_8_QpskQam.tsx',
+    name: 'QPSK & M-QAM Constellation Lab',
+    shortName: 'QPSK & M-QAM',
+    chapterRef: 'Chapter 5 · pp. 64–69',
+    path: '/digital/qpsk-qam',
+    legacyPaths: ['/qpsk-qam', '/qpsk', '/16-qam', '/64-qam', '/digital/3.8', '/3.8', '/module-3.8'],
+    description: 'Interactive quadrature modulation workbench exploring QPSK, 16-QAM, and 64-QAM with Gray vs. binary mapping, unit-energy normalization E[|a_k|²]=1, quadrature I(t)/Q(t) upconversion, d_min contraction, and Equal-E_s trade-offs.',
+    tag: 'QPSK · 16-QAM · 64-QAM Lab',
+    topics: [
+      'Quadrature Upconversion s(t) = I(t)cos(2πf_c t) − Q(t)sin(2πf_c t) & Shared Bandwidth B',
+      'Gray-Coded Square QAM Grids Normalized to E[|a_k|²] = 1 with Decision Boundaries',
+      'Minimum Distance d_min = √(6E_s/(M−1)), Equal-E_s QPSK Comparison & PAPR Linearity Trade-off'
+    ],
+    formula: 's(t) = I(t)\\cos(2\\pi f_c t) - Q(t)\\sin(2\\pi f_c t), \\quad d_{\\min,\\text{QAM}} = \\sqrt{\\frac{6E_s}{M - 1}}',
+    formulaLabel: 'Quadrature QPSK / Square M-QAM Upconversion & Distance Law',
+    keywords: ['qpsk', 'qam', '16-qam', '64-qam', 'gray coding', 'constellation', 'papr', 'd_min', 'equal es', 'spectral efficiency'],
+    parameterHighlights: [
+      'Scheme & Order (QPSK, 16-QAM, 64-QAM)',
+      'Gray Coding & Equal-E_s QPSK Overlay',
+      'Quadrature I(t), Q(t) & Passband s(t)',
+      '2D Decision Grid & AWGN Scatter'
+    ]
   }
 ];
 
