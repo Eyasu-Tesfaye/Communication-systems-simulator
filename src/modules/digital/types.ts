@@ -191,6 +191,70 @@ export const DEFAULT_BINARY_PASSBAND_PARAMS: BinaryPassbandParams = {
 };
 
 // ============================================================================
+// 3.7 M-ary Passband Lab (M-ASK, M-FSK, M-PSK)
+// ============================================================================
+export type MaryScheme = 'M-ASK' | 'M-FSK' | 'M-PSK';
+export type MaryOrder = 2 | 4 | 8 | 16;
+
+export interface MaryPassbandParams {
+  scheme: MaryScheme;
+  orderM: MaryOrder;
+  bitSequence: string;
+  symbolRateHz: number;
+  carrierFreqHz: number;
+  rollOffAlpha: number;
+  fskToneHalfStepHz: number;
+  pskPhaseOffsetDeg: number;
+  snrDb: number;
+  noiseSeed: number;
+}
+
+export const DEFAULT_MARY_PASSBAND_PARAMS: MaryPassbandParams = {
+  scheme: 'M-PSK',
+  orderM: 8,
+  bitSequence: '101100111000',
+  symbolRateHz: 2.0,
+  carrierFreqHz: 12,
+  rollOffAlpha: 0.35,
+  fskToneHalfStepHz: 1.5,
+  pskPhaseOffsetDeg: 0,
+  snrDb: 14,
+  noiseSeed: 1,
+};
+
+// ============================================================================
+// 3.8 QPSK & M-QAM Lab
+// ============================================================================
+export type QpskQamScheme = 'QPSK' | 'M-QAM';
+export type QamOrder = 4 | 16 | 64;
+
+export interface QpskQamParams {
+  scheme: QpskQamScheme;
+  qamOrder: QamOrder;
+  grayCoded: boolean;
+  equalEsComparison: boolean;
+  bitSequence: string;
+  symbolRateHz: number;
+  carrierFreqHz: number;
+  rollOffAlpha: number;
+  snrDb: number;
+  noiseSeed: number;
+}
+
+export const DEFAULT_QPSK_QAM_PARAMS: QpskQamParams = {
+  scheme: 'M-QAM',
+  qamOrder: 16,
+  grayCoded: true,
+  equalEsComparison: true,
+  bitSequence: '1011001011100101',
+  symbolRateHz: 2.0,
+  carrierFreqHz: 12,
+  rollOffAlpha: 0.35,
+  snrDb: 16,
+  noiseSeed: 1,
+};
+
+// ============================================================================
 // Lightweight Analytical Helpers for Readouts
 // ============================================================================
 export function sanitizeBitString(raw: string, fallback = '10110010', maxLen = 16): string {

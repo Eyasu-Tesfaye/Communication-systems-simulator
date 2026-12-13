@@ -361,6 +361,111 @@ function runPMSimulation(params: PMParams, phaseShiftSec = 0): SimulationData {
 }
 
 // ============================================================================
+// 1b. SINGLE-SIDED FFT SPECTRUM ENGINE (CARSON'S RULE)
+// ============================================================================
+const FFT_SIZE = 8192;
+const FFT_SAMPLE_RATE = 512; // Hz -> Nyquist = 256 Hz, Δf = 0.0625 Hz
+
+interface SpectrumData {
+  freqs: Float64Array;
+  magDb: Float64Array;
+  beta: number;
+  carsonBwHz: number;
+  fLowHz: number;
+  fHighHz: number;
+}
+
+function computeRadix2FFT(re: Float64Array, im: Float64Array): void {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) {
+      j ^= bit;
+    }
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i];
+      re[i] = re[j];
+      re[j] = tr;
+      const ti = im[i];
+      im[i] = im[j];
+      im[j] = ti;
+    }
+  }
+
+  for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1;
+    const angleStep = (-2 * Math.PI) / len;
+    const wCosStep = Math.cos(angleStep);
+    const wSinStep = Math.sin(angleStep);
+    for (let i = 0; i < n; i += len) {
+      let wCos = 1;
+      let wSin = 0;
+      for (let j = 0; j < half; j++) {
+        const evenIdx = i + j;
+        const oddIdx = evenIdx + half;
+        const tRe = wCos * re[oddIdx] - wSin * im[oddIdx];
+        const tIm = wCos * im[oddIdx] + wSin * re[oddIdx];
+        re[oddIdx] = re[evenIdx] - tRe;
+        im[oddIdx] = im[evenIdx] - tIm;
+        re[evenIdx] += tRe;
+        im[evenIdx] += tIm;
+        const nextCos = wCos * wCosStep - wSin * wSinStep;
+        wSin = wCos * wSinStep + wSin * wCosStep;
+        wCos = nextCos;
+      }
+    }
+  }
+}
+
+function computePMSpectrum(params: PMParams): SpectrumData {
+  const re = new Float64Array(FFT_SIZE);
+  const im = new Float64Array(FFT_SIZE);
+  const wc = 2 * Math.PI * params.fc;
+  let windowSum = 0;
+
+  for (let n = 0; n < FFT_SIZE; n++) {
+    const ti = n / FFT_SAMPLE_RATE;
+    const { value: mVal } = evalMessageAndDerivative(
+      params.waveform,
+      params.Am,
+      params.fm,
+      ti
+    );
+    const sVal = params.Ac * Math.cos(wc * ti + params.kp * mVal);
+    const w = 0.5 * (1 - Math.cos((2 * Math.PI * n) / (FFT_SIZE - 1)));
+    re[n] = sVal * w;
+    windowSum += w;
+  }
+
+  computeRadix2FFT(re, im);
+
+  const halfBins = FFT_SIZE / 2 + 1;
+  const freqs = new Float64Array(halfBins);
+  const magDb = new Float64Array(halfBins);
+  const df = FFT_SAMPLE_RATE / FFT_SIZE;
+
+  for (let k = 0; k < halfBins; k++) {
+    freqs[k] = k * df;
+    const scale = k === 0 || k === FFT_SIZE / 2 ? 1 / windowSum : 2 / windowSum;
+    const mag = scale * Math.hypot(re[k], im[k]);
+    magDb[k] = Math.max(-65, 20 * Math.log10(Math.max(mag, 1e-6)));
+  }
+
+  const beta = params.kp * params.Am;
+  const carsonBwHz = 2 * (beta + 1) * params.fm;
+
+  return {
+    freqs,
+    magDb,
+    beta,
+    carsonBwHz,
+    fLowHz: params.fc - carsonBwHz / 2,
+    fHighHz: params.fc + carsonBwHz / 2,
+  };
+}
+
+// ============================================================================
 // 2. HIGH-DPI WAVEFORM CANVAS (Clean Signal Lab Editorial Style)
 // ============================================================================
 interface TraceConfig {
@@ -691,6 +796,360 @@ const WaveformCanvas: React.FC<{
 };
 
 // ============================================================================
+// 2b. HIGH-DPI FREQUENCY SPECTRUM (FFT) ANALYZER CANVAS
+// ============================================================================
+const SpectrumAnalyzerCanvas: React.FC<{
+  params: PMParams;
+  spectrum: SpectrumData;
+  height?: number;
+}> = ({ params, spectrum, height = 195 }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [width, setWidth] = useState<number>(600);
+  const [hoverBin, setHoverBin] = useState<number | null>(null);
+  const { isDark } = useTheme();
+
+  const freqBounds = useMemo((): [number, number] => {
+    const nyquist = FFT_SAMPLE_RATE / 2;
+    const halfSpan = Math.max(
+      10,
+      Math.min(90, Math.max(spectrum.carsonBwHz * 0.8, 5.5 * params.fm))
+    );
+    const fMin = Math.max(0, params.fc - halfSpan);
+    const fMax = Math.min(nyquist, params.fc + halfSpan);
+    return [fMin, Math.max(fMin + 4, fMax)];
+  }, [params.fc, params.fm, spectrum.carsonBwHz]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setWidth(Math.max(240, Math.floor(entry.contentRect.width)));
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const padLeft = 48;
+    const padRight = 14;
+    const padTop = 14;
+    const padBottom = 24;
+    const plotW = Math.max(40, width - padLeft - padRight);
+    const plotH = Math.max(40, height - padTop - padBottom);
+    const ct = getCanvasTheme(isDark);
+
+    ctx.fillStyle = ct.bg;
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = ct.surface;
+    ctx.fillRect(padLeft, padTop, plotW, plotH);
+
+    const [fMin, fMax] = freqBounds;
+    const dbMin = -60;
+    const dbMax = 10;
+
+    const xToPx = (f: number) => padLeft + ((f - fMin) / (fMax - fMin || 1)) * plotW;
+    const yToPx = (db: number) => padTop + (1 - (db - dbMin) / (dbMax - dbMin || 1)) * plotH;
+
+    // Horizontal dB grid & labels
+    ctx.lineWidth = 1;
+    ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'middle';
+    const dbTicks = [10, 0, -10, -20, -30, -40, -50, -60];
+    for (const dbVal of dbTicks) {
+      const py = Math.round(yToPx(dbVal)) + 0.5;
+      ctx.strokeStyle = dbVal === 0 ? ct.gridMajor : ct.gridMinor;
+      ctx.beginPath();
+      ctx.moveTo(padLeft, py);
+      ctx.lineTo(padLeft + plotW, py);
+      ctx.stroke();
+
+      ctx.fillStyle = ct.inkMuted;
+      ctx.textAlign = 'right';
+      ctx.fillText(`${dbVal}`, padLeft - 6, py);
+    }
+
+    // Vertical frequency grid & labels
+    const xTicks = 6;
+    ctx.textBaseline = 'top';
+    for (let i = 0; i <= xTicks; i++) {
+      const frac = i / xTicks;
+      const fVal = fMin + frac * (fMax - fMin);
+      const px = Math.round(padLeft + frac * plotW) + 0.5;
+      ctx.strokeStyle = ct.gridMinor;
+      ctx.beginPath();
+      ctx.moveTo(px, padTop);
+      ctx.lineTo(px, padTop + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = ct.inkMuted;
+      ctx.textAlign = i === 0 ? 'left' : i === xTicks ? 'right' : 'center';
+      ctx.fillText(`${fVal.toFixed(1)}Hz`, px, padTop + plotH + 5);
+    }
+
+    // Clipped plot region
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padLeft, padTop, plotW, plotH);
+    ctx.clip();
+
+    // Carson's Rule Shaded Band [fc - BW/2, fc + BW/2]
+    const bandLeftPx = Math.max(padLeft, xToPx(spectrum.fLowHz));
+    const bandRightPx = Math.min(padLeft + plotW, xToPx(spectrum.fHighHz));
+    if (bandRightPx > bandLeftPx) {
+      ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.08)' : 'rgba(2, 132, 199, 0.06)';
+      ctx.fillRect(bandLeftPx, padTop, bandRightPx - bandLeftPx, plotH);
+    }
+
+    // Carrier center frequency dashed line (fc)
+    const fcPx = xToPx(params.fc);
+    ctx.save();
+    ctx.strokeStyle = isDark ? 'rgba(168, 162, 158, 0.55)' : 'rgba(120, 113, 108, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(fcPx, padTop);
+    ctx.lineTo(fcPx, padTop + plotH);
+    ctx.stroke();
+    ctx.fillStyle = ct.inkMuted;
+    ctx.font = '600 9.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`fc=${params.fc.toFixed(1)}`, fcPx, padTop + plotH - 4);
+    ctx.restore();
+
+    // Single-sided FFT Magnitude Spectrum (peak-preserving column sampling)
+    const df = FFT_SAMPLE_RATE / FFT_SIZE;
+    const kStart = Math.max(0, Math.floor(fMin / df));
+    const kEnd = Math.min(spectrum.freqs.length - 1, Math.ceil(fMax / df));
+
+    ctx.save();
+    ctx.strokeStyle = ct.terracotta;
+    ctx.lineWidth = 1.75;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+
+    let firstPx = padLeft;
+    let lastPx = padLeft;
+    let started = false;
+
+    if (kEnd - kStart <= plotW * 2) {
+      for (let k = kStart; k <= kEnd; k++) {
+        const px = xToPx(spectrum.freqs[k]);
+        const clampedDb = Math.max(dbMin, Math.min(dbMax, spectrum.magDb[k]));
+        const py = yToPx(clampedDb);
+        if (!started) {
+          ctx.moveTo(px, py);
+          firstPx = px;
+          started = true;
+        } else {
+          ctx.lineTo(px, py);
+        }
+        lastPx = px;
+      }
+    } else {
+      const binsPerPx = (kEnd - kStart) / plotW;
+      for (let col = 0; col < plotW; col++) {
+        const b0 = Math.floor(kStart + col * binsPerPx);
+        const b1 = Math.min(kEnd, Math.max(b0, Math.floor(kStart + (col + 1) * binsPerPx)));
+        let maxColDb = -Infinity;
+        for (let b = b0; b <= b1; b++) {
+          if (spectrum.magDb[b] > maxColDb) maxColDb = spectrum.magDb[b];
+        }
+        const px = padLeft + col + 0.5;
+        const clampedDb = Math.max(dbMin, Math.min(dbMax, maxColDb));
+        const py = yToPx(clampedDb);
+        if (!started) {
+          ctx.moveTo(px, py);
+          firstPx = px;
+          started = true;
+        } else {
+          ctx.lineTo(px, py);
+        }
+        lastPx = px;
+      }
+    }
+    ctx.stroke();
+
+    if (started) {
+      const floorY = yToPx(dbMin);
+      ctx.lineTo(lastPx, floorY);
+      ctx.lineTo(firstPx, floorY);
+      ctx.closePath();
+      ctx.fillStyle = isDark ? 'rgba(226, 115, 74, 0.14)' : 'rgba(200, 90, 50, 0.10)';
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Carson's Rule Vertical Dashed Boundaries: fc - BW/2 and fc + BW/2
+    const carsonColor = isDark ? '#38BDF8' : '#0284C7';
+    const boundaries = [
+      { freq: spectrum.fLowHz, label: `fc−BW/2 (${spectrum.fLowHz.toFixed(1)}Hz)`, alignRight: true },
+      { freq: spectrum.fHighHz, label: `fc+BW/2 (${spectrum.fHighHz.toFixed(1)}Hz)`, alignRight: false },
+    ];
+    for (const b of boundaries) {
+      if (b.freq < fMin || b.freq > fMax) continue;
+      const bx = xToPx(b.freq);
+      ctx.save();
+      ctx.strokeStyle = carsonColor;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(bx, padTop);
+      ctx.lineTo(bx, padTop + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = carsonColor;
+      ctx.font = '600 9.5px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textBaseline = 'top';
+      // Keep labels away from edges and out of the top-left badge zone
+      if (b.alignRight) {
+        const fitsLeft = bx - padLeft > 110;
+        ctx.textAlign = fitsLeft ? 'right' : 'left';
+        ctx.fillText(b.label, fitsLeft ? bx - 4 : bx + 4, padTop + 26);
+      } else {
+        const fitsRight = padLeft + plotW - bx > 110;
+        ctx.textAlign = fitsRight ? 'left' : 'right';
+        ctx.fillText(b.label, fitsRight ? bx + 4 : bx - 4, padTop + 26);
+      }
+      ctx.restore();
+    }
+
+    // Hover crosshair + peak marker
+    if (hoverBin !== null && hoverBin >= 0 && hoverBin < spectrum.freqs.length) {
+      const hf = spectrum.freqs[hoverBin];
+      const hDb = Math.max(dbMin, Math.min(dbMax, spectrum.magDb[hoverBin]));
+      if (hf >= fMin && hf <= fMax) {
+        const hx = xToPx(hf);
+        const hy = yToPx(hDb);
+        ctx.strokeStyle = isDark ? 'rgba(243, 241, 234, 0.35)' : 'rgba(26, 25, 23, 0.32)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(hx, padTop);
+        ctx.lineTo(hx, padTop + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = ct.terracotta;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ct.halo;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+    ctx.strokeStyle = ct.gridMajor;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padLeft + 0.5, padTop + 0.5, plotW - 1, plotH - 1);
+  }, [width, height, freqBounds, params.fc, spectrum, hoverBin, isDark]);
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const padLeft = 48;
+    const padRight = 14;
+    const plotW = Math.max(40, width - padLeft - padRight);
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - padLeft) / plotW));
+    const [fMin, fMax] = freqBounds;
+    const targetFreq = fMin + frac * (fMax - fMin);
+    const df = FFT_SAMPLE_RATE / FFT_SIZE;
+    const centerBin = Math.round(targetFreq / df);
+    // Snap to local peak within ±3 bins for easy sideband inspection
+    const kLo = Math.max(0, centerBin - 3);
+    const kHi = Math.min(spectrum.freqs.length - 1, centerBin + 3);
+    let bestBin = Math.max(0, Math.min(spectrum.freqs.length - 1, centerBin));
+    for (let k = kLo; k <= kHi; k++) {
+      if (spectrum.magDb[k] > spectrum.magDb[bestBin]) bestBin = k;
+    }
+    setHoverBin(bestBin);
+  };
+
+  return (
+    <div className="rounded-lg border border-[#E6E4DD] bg-white overflow-hidden shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-[#E6E4DD] bg-[#FAF9F6]">
+        <div className="flex items-baseline gap-2 min-w-0">
+          <h4 className="font-bold tracking-tight text-[#1A1917] uppercase font-mono text-[11px] truncate">
+            4. Frequency Spectrum (FFT) Analyzer
+          </h4>
+          <span className="text-[11px] text-[#75736E] truncate hidden sm:inline">
+            Single-sided |S(f)| centered around fc = {params.fc.toFixed(1)} Hz
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <span className="inline-block w-3 h-0.5 rounded-full bg-[#C85A32]" />
+            <span className="font-mono font-medium text-[#585651] text-[10.5px] whitespace-nowrap">
+              |S(f)|
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span
+              className="inline-block w-3 h-0.5 rounded-full"
+              style={{ borderBottom: '2px dashed #0284C7' }}
+            />
+            <span className="font-mono font-medium text-[#585651] text-[10.5px] whitespace-nowrap">
+              fc ± BW/2 (Carson)
+            </span>
+          </div>
+          <span className="font-mono text-[10.5px] text-[#8A8882]">[dB]</span>
+        </div>
+      </div>
+
+      <div ref={containerRef} className="relative w-full">
+        <canvas
+          ref={canvasRef}
+          onMouseMove={handleMouseMove}
+          onMouseLeave={() => setHoverBin(null)}
+          className="block w-full cursor-crosshair"
+        />
+
+        {/* Live Readout Status Badge: Modulation Index (β) & Carson's Bandwidth (BW) */}
+        <div className="pointer-events-none absolute top-2 left-14 rounded-md border border-[#E6E4DD] bg-white/95 px-2.5 py-1 font-mono text-[10.5px] tabular-nums text-[#1A1917] shadow-xs flex flex-wrap items-center gap-2">
+          <span>
+            <span className="text-[#75736E]">β = </span>
+            <span className="font-bold text-[#C85A32]">{spectrum.beta.toFixed(2)} rad</span>
+          </span>
+          <span className="text-[#D1CFCE]">|</span>
+          <span>
+            <span className="text-[#75736E]">Carson BW = </span>
+            <span className="font-bold text-[#0284C7]">{spectrum.carsonBwHz.toFixed(2)} Hz</span>
+          </span>
+        </div>
+
+        {hoverBin !== null && hoverBin >= 0 && hoverBin < spectrum.freqs.length && (
+          <div className="pointer-events-none absolute top-2 right-4 rounded border border-[#E6E4DD] bg-white/95 px-2 py-1 font-mono text-[10.5px] tabular-nums text-[#1A1917] shadow-xs">
+            <span className="text-[#75736E]">f={spectrum.freqs[hoverBin].toFixed(2)} Hz</span>
+            <span className="ml-2 font-semibold text-[#C85A32]">
+              |S(f)|: {spectrum.magDb[hoverBin].toFixed(1)} dB
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
 // 3. COMPACT ROTATING PHASOR VISUALIZER
 // ============================================================================
 const RotatingPhasorCard: React.FC<{ params: PMParams }> = ({ params }) => {
@@ -950,6 +1409,7 @@ export const Module2_6_AM_PM: React.FC<Module2_6_AM_PMProps> = ({
   }, [isAutoDemod]);
 
   const sim = useMemo(() => runPMSimulation(params, phaseShiftSec), [params, phaseShiftSec]);
+  const spectrum = useMemo(() => computePMSpectrum(params), [params]);
 
   const effectiveKf = matchPeakFreqDev ? params.kp * params.fm : params.kf;
   const fmMatchedData = useMemo(() => {
@@ -1317,6 +1777,8 @@ export const Module2_6_AM_PM: React.FC<Module2_6_AM_PMProps> = ({
                     traces={[{ id: 'fi', label: 'fi(t)', data: sim.fiPM, color: '#E11D48' }]}
                   />
                 </div>
+
+                <SpectrumAnalyzerCanvas params={params} spectrum={spectrum} />
               </div>
             )}
 
