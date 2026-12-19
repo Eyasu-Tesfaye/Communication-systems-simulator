@@ -29,8 +29,16 @@ import { clampMaryOrder, runMarySimulation } from './maryPassbandEngine';
 import { PlaybackState } from '../../components/SimulationToolbar';
 import { DraggableFullscreenControls } from '../../components/DraggableFullscreenControls';
 import { useTheme, getCanvasTheme, CanvasThemePalette } from '../../context/ThemeContext';
+import {
+  getMarySymbolColor,
+  colorWithAlpha,
+  getCurveColor,
+  REALIZATION_PRESETS,
+  formatCountCompact,
+} from './constellationPalette';
 
 type SpectrumDisplayMode = 'db' | 'linear';
+type ErrorCurveMetric = 'ber' | 'ser';
 
 interface PanZoomState {
   zoom: number;
@@ -379,7 +387,8 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
   const [isGridVisible, setIsGridVisible] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isFsExtraOpen, setIsFsExtraOpen] = useState<boolean>(false);
-  const [fsActivePanel, setFsActivePanel] = useState<'waveforms' | 'spectrum' | 'constellation'>('waveforms');
+  const [fsActivePanel, setFsActivePanel] = useState<'waveforms' | 'spectrum' | 'constellation' | 'ebn0'>('waveforms');
+  const [errorMetric, setErrorMetric] = useState<ErrorCurveMetric>('ber');
   const [signalSpaceView, setSignalSpaceView] = useState<PanZoomState>(DEFAULT_PAN_ZOOM);
 
   const animOffsetRef = useRef<number>(0);
@@ -462,7 +471,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       width: number,
       height: number,
       palette: CanvasThemePalette,
-      _isDark: boolean,
+      isDark: boolean,
       hoverPos: { x: number; y: number } | null
     ) => {
       const padL = 46;
@@ -479,10 +488,15 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       const totalTime = sim.tSec[n - 1] || 1;
       const shiftFrac = playbackState === 'playing' ? animOffsetRef.current : 0;
 
-      // Symbol boundaries & grouped bit labels
+      // Symbol boundaries & color-coded grouped bit labels
       for (const grp of sim.groupedSymbols) {
         const x0 = padL + (grp.tStart / totalTime) * plotW;
         const x1 = padL + (grp.tEnd / totalTime) * plotW;
+        const symColor = getMarySymbolColor(grp.point.index, sim.orderM, isDark);
+
+        ctx.fillStyle = colorWithAlpha(symColor, isDark ? 0.06 : 0.045);
+        ctx.fillRect(x0, padT, Math.max(1, x1 - x0), height - padT - padB);
+
         ctx.strokeStyle = palette.gridMajor;
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 3]);
@@ -493,7 +507,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         ctx.setLineDash([]);
 
         const xMid = (x0 + x1) / 2;
-        ctx.fillStyle = palette.ink;
+        ctx.fillStyle = symColor;
         ctx.font = 'bold 10px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillText(grp.bits, xMid, 14);
@@ -644,7 +658,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       width: number,
       height: number,
       palette: CanvasThemePalette,
-      _isDark: boolean,
+      isDark: boolean,
       hoverPos: { x: number; y: number } | null
     ) => {
       const padL = 44;
@@ -669,14 +683,14 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       ctx.fillStyle = palette.terracottaSoft;
       ctx.fillRect(mapX(fLow), padT, Math.max(2, mapX(fHigh) - mapX(fLow)), plotH);
 
-      // For M-FSK, draw vertical tone lines at f_i
+      // For M-FSK, draw color-coded vertical tone lines matching the correlator bank
       if (sim.scheme === 'M-FSK') {
-        ctx.strokeStyle = palette.blue;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 3]);
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
         for (const c of sim.constellation) {
           if (c.freqHz <= fMax) {
             const tx = mapX(c.freqHz);
+            ctx.strokeStyle = getMarySymbolColor(c.index, sim.orderM, isDark);
             ctx.beginPath();
             ctx.moveTo(tx, padT);
             ctx.lineTo(tx, padT + plotH);
@@ -761,7 +775,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       width: number,
       height: number,
       palette: CanvasThemePalette,
-      _isDark: boolean,
+      isDark: boolean,
       hoverPos: { x: number; y: number } | null
     ) => {
       const { zoom, panX, panY } = signalSpaceView;
@@ -785,6 +799,21 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         ctx.rect(4, 24, width - 8, height - 46);
         ctx.clip();
 
+        // Subtle color-coded decision regions for each amplitude level
+        for (const c of sim.constellation) {
+          const leftBound = c.index === 0 ? -10 : c.index - 0.5;
+          const rightBound = c.index === sim.orderM - 1 ? sim.orderM + 10 : c.index + 0.5;
+          const xL = Math.max(0, mapX(leftBound));
+          const xR = Math.min(width, mapX(rightBound));
+          if (xR > xL) {
+            ctx.fillStyle = colorWithAlpha(
+              getMarySymbolColor(c.index, sim.orderM, isDark),
+              isDark ? 0.1 : 0.06
+            );
+            ctx.fillRect(xL, 26, xR - xL, height - 50);
+          }
+        }
+
         // Horizontal 1D axis
         ctx.strokeStyle = palette.axis;
         ctx.lineWidth = 1.5;
@@ -795,7 +824,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
 
         // Decision thresholds
         ctx.strokeStyle = palette.amber;
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.3;
         ctx.setLineDash([4, 4]);
         for (const thr of sim.askThresholds) {
           const tx = mapX(thr);
@@ -806,31 +835,38 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         }
         ctx.setLineDash([]);
 
-        // Noisy scatter points around 1D axis
+        // Noisy scatter colored by transmitted symbol; red ring on error
         for (const s of sim.noisyScatter) {
           const sx = mapX(s.iVal);
           const sy = cy + s.qVal * (plotH * 0.36 * zoom);
           if (sx < -6 || sx > width + 6 || sy < 20 || sy > height - 20) continue;
-          ctx.fillStyle = s.isError ? palette.red : palette.emerald;
-          ctx.globalAlpha = s.isError ? 0.85 : 0.45;
+          const symColor = getMarySymbolColor(s.idealIndex, sim.orderM, isDark);
+          ctx.fillStyle = colorWithAlpha(symColor, s.isError ? 0.85 : 0.42);
           ctx.beginPath();
-          ctx.arc(sx, sy, s.isError ? 3.2 : 2.3, 0, Math.PI * 2);
+          ctx.arc(sx, sy, s.isError ? 2.9 : 2.1, 0, Math.PI * 2);
           ctx.fill();
+          if (s.isError) {
+            ctx.strokeStyle = palette.red;
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 4.3, 0, Math.PI * 2);
+            ctx.stroke();
+          }
         }
-        ctx.globalAlpha = 1;
 
-        // Ideal amplitude states {0, A, 2A, ...}
+        // Ideal amplitude states {0, A, 2A, ...} with distinct colors
         for (const c of sim.constellation) {
           const cx = mapX(c.iCoord);
-          ctx.fillStyle = palette.terracotta;
+          const symColor = getMarySymbolColor(c.index, sim.orderM, isDark);
+          ctx.fillStyle = symColor;
           ctx.strokeStyle = palette.halo;
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+          ctx.arc(cx, cy, 6.8, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = palette.ink;
+          ctx.fillStyle = symColor;
           ctx.font = 'bold 11px "JetBrains Mono", monospace';
           ctx.textAlign = 'center';
           ctx.fillText(c.bits, cx, cy - 16);
@@ -845,20 +881,21 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         ctx.font = 'bold 11px "JetBrains Mono", monospace';
         ctx.textAlign = 'left';
         ctx.fillText(
-          `1D Unipolar Levels {0..${sim.orderM - 1}A} · E[a_k²] = ${sim.avgAmplitudeEnergy.toFixed(
-            2
-          )}·A²`,
+          `1D Unipolar {0..${sim.orderM - 1}A} · E[a_k²]=${sim.avgAmplitudeEnergy.toFixed(2)}A²`,
           padL,
           18
         );
-        ctx.fillStyle = palette.amber;
+        ctx.fillStyle = palette.inkMuted;
         ctx.font = '10px "JetBrains Mono", monospace';
-        ctx.fillText('Dashed vertical lines = ML thresholds (i+0.5)A', padL, height - 10);
+        ctx.fillText(
+          `Colors = tx symbol · Red ring = decision error (${sim.symbolErrorCount}/${sim.numRealizations.toLocaleString()})`,
+          padL,
+          height - 10
+        );
         return;
       }
 
       if (sim.scheme === 'M-FSK') {
-        // Orthogonal Frequency-Tone Constellation & Matched-Filter Energy View
         const padL = 44;
         const padR = 18;
         const padT = 30;
@@ -883,7 +920,10 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         ctx.strokeStyle = palette.axis;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(Math.max(padL, xStart), Math.min(baseLineY, padT + (1 - zoom) * plotH * 0.5 + panY));
+        ctx.moveTo(
+          Math.max(padL, xStart),
+          Math.min(baseLineY, padT + (1 - zoom) * plotH * 0.5 + panY)
+        );
         ctx.lineTo(Math.max(padL, xStart), baseLineY);
         ctx.lineTo(xStart + plotW * zoom, baseLineY);
         ctx.stroke();
@@ -895,26 +935,35 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
           const corrVal = binVals[i] ?? (i === 0 ? 1 : 0);
           const topY = mapCorrY(corrVal);
           const isWinner = recentSample?.detectedIndex === i;
+          const isTx = recentSample?.idealIndex === i;
+          const symColor = getMarySymbolColor(c.index, sim.orderM, isDark);
 
-          ctx.fillStyle = isWinner
-            ? recentSample?.isError
-              ? palette.red
-              : palette.terracotta
-            : palette.slateBlue;
-          ctx.globalAlpha = isWinner ? 0.85 : 0.38;
+          ctx.fillStyle = colorWithAlpha(symColor, isWinner ? 0.88 : 0.42);
           ctx.fillRect(cx - bw / 2, topY, bw, baseLineY - topY);
-          ctx.globalAlpha = 1;
+
+          if (isWinner) {
+            ctx.strokeStyle = recentSample?.isError ? palette.red : palette.ink;
+            ctx.lineWidth = recentSample?.isError ? 2.4 : 1.8;
+            ctx.strokeRect(cx - bw / 2, topY, bw, baseLineY - topY);
+          }
+
+          if (isTx) {
+            ctx.fillStyle = symColor;
+            ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('TX', cx, Math.max(34, topY - 5));
+          }
 
           // Ideal orthogonal unit tone marker
           const unitY = mapCorrY(1.0);
-          ctx.strokeStyle = palette.ink;
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = symColor;
+          ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.moveTo(cx - bw * 0.55, unitY);
-          ctx.lineTo(cx + bw * 0.55, unitY);
+          ctx.moveTo(cx - bw * 0.58, unitY);
+          ctx.lineTo(cx + bw * 0.58, unitY);
           ctx.stroke();
 
-          ctx.fillStyle = palette.ink;
+          ctx.fillStyle = symColor;
           ctx.font = 'bold 10.5px "JetBrains Mono", monospace';
           ctx.textAlign = 'center';
           ctx.fillText(c.bits, cx, baseLineY + 13);
@@ -928,7 +977,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         ctx.font = 'bold 11px "JetBrains Mono", monospace';
         ctx.textAlign = 'left';
         ctx.fillText(
-          `${sim.orderM}-Tone Orthogonal Correlator Bank · 2Δf = ${sim.toneSpacingHz.toFixed(1)} Hz`,
+          `${sim.orderM}-Tone Correlator Bank · 2Δf = ${sim.toneSpacingHz.toFixed(1)} Hz`,
           padL,
           18
         );
@@ -942,15 +991,31 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         return;
       }
 
-      // M-PSK 2D Unit-Circle Constellation
+      // M-PSK 2D Unit-Circle Constellation with distinct per-symbol colors & wedge tints
       const cx = width / 2 + panX;
       const cy = height / 2 + 4 + panY;
       const radiusPx = Math.min(width, height) * 0.34 * zoom;
+      const theta0 = (params.pskPhaseOffsetDeg * Math.PI) / 180;
+      const raySpan = Math.max(width, height, radiusPx * 1.45);
 
       ctx.save();
       ctx.beginPath();
       ctx.rect(2, 22, width - 4, height - 42);
       ctx.clip();
+
+      // Subtle color-tinted decision wedges matching each constellation point
+      const halfSector = Math.PI / sim.orderM;
+      for (let i = 0; i < sim.orderM; i++) {
+        const centerAngle = theta0 + (2 * Math.PI * i) / sim.orderM;
+        const symColor = getMarySymbolColor(i, sim.orderM, isDark);
+        ctx.fillStyle = colorWithAlpha(symColor, isDark ? 0.09 : 0.055);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        // Canvas Y increases downward so invert angle signs
+        ctx.arc(cx, cy, raySpan, -(centerAngle + halfSector), -(centerAngle - halfSector), false);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       // Axes extending cleanly across the visible plot
       ctx.strokeStyle = palette.axisMuted;
@@ -972,9 +1037,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
       ctx.setLineDash([]);
 
       // Angular Decision Wedges (bisectors between points)
-      const theta0 = (params.pskPhaseOffsetDeg * Math.PI) / 180;
-      const raySpan = Math.max(width, height, radiusPx * 1.4);
-      ctx.strokeStyle = palette.amber;
+      ctx.strokeStyle = colorWithAlpha(palette.amber, 0.72);
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 4]);
       for (let i = 0; i < sim.orderM; i++) {
@@ -997,38 +1060,47 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
         const y0 = cy - p0.qCoord * radiusPx;
         const x1 = cx + p1.iCoord * radiusPx;
         const y1 = cy - p1.qCoord * radiusPx;
-        ctx.strokeStyle = palette.blue;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 2]);
         ctx.beginPath();
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
         ctx.stroke();
+        ctx.setLineDash([]);
 
-        ctx.fillStyle = palette.blue;
+        ctx.fillStyle = palette.ink;
         ctx.font = 'bold 10px "JetBrains Mono", monospace';
         ctx.textAlign = 'left';
         ctx.fillText(`d_min=${sim.dMin.toFixed(3)}`, (x0 + x1) / 2 + 6, (y0 + y1) / 2 - 4);
       }
 
-      // Noisy received scatter points y_k = a_k + n_k
+      // Noisy received scatter points colored by TRANSMITTED symbol; red outline flags errors
       for (const s of sim.noisyScatter) {
         const sx = cx + s.iVal * radiusPx;
         const sy = cy - s.qVal * radiusPx;
         if (sx < -6 || sx > width + 6 || sy < 16 || sy > height - 16) continue;
-        ctx.fillStyle = s.isError ? palette.red : palette.emerald;
-        ctx.globalAlpha = s.isError ? 0.85 : 0.42;
+        const symColor = getMarySymbolColor(s.idealIndex, sim.orderM, isDark);
+        ctx.fillStyle = colorWithAlpha(symColor, s.isError ? 0.82 : 0.42);
         ctx.beginPath();
-        ctx.arc(sx, sy, s.isError ? 3.1 : 2.1, 0, Math.PI * 2);
+        ctx.arc(sx, sy, s.isError ? 2.6 : 2.0, 0, Math.PI * 2);
         ctx.fill();
+        if (s.isError) {
+          ctx.strokeStyle = palette.red;
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
-      ctx.globalAlpha = 1;
 
-      // Ideal constellation points & bit labels
+      // Ideal constellation points & color-matched bit labels
       let hoveredPoint = sim.constellation[0];
       let minHoverDist = Infinity;
       for (const pt of sim.constellation) {
         const px = cx + pt.iCoord * radiusPx;
         const py = cy - pt.qCoord * radiusPx;
+        const symColor = getMarySymbolColor(pt.index, sim.orderM, isDark);
 
         if (hoverPos) {
           const hd = Math.hypot(hoverPos.x - px, hoverPos.y - py);
@@ -1038,19 +1110,22 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
           }
         }
 
-        ctx.fillStyle = palette.terracotta;
+        ctx.fillStyle = symColor;
         ctx.strokeStyle = palette.halo;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(px, py, sim.orderM === 16 ? 4.8 : 6, 0, Math.PI * 2);
+        ctx.arc(px, py, sim.orderM === 16 ? 5.2 : 6.4, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
         // Radial outward label
-        const lx = cx + pt.iCoord * (radiusPx + 18);
-        const ly = cy - pt.qCoord * (radiusPx + 18);
-        ctx.fillStyle = palette.ink;
-        ctx.font = sim.orderM === 16 ? 'bold 9px "JetBrains Mono", monospace' : 'bold 10.5px "JetBrains Mono", monospace';
+        const lx = cx + pt.iCoord * (radiusPx + 19);
+        const ly = cy - pt.qCoord * (radiusPx + 19);
+        ctx.fillStyle = symColor;
+        ctx.font =
+          sim.orderM === 16
+            ? 'bold 9.5px "JetBrains Mono", monospace'
+            : 'bold 10.5px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillText(pt.bits, lx, ly + 3);
       }
@@ -1087,9 +1162,267 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
           12,
           height - 10
         );
+      } else {
+        ctx.fillStyle = palette.inkMuted;
+        ctx.font = '9.5px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `Dot color = tx symbol · Red ring = error (${sim.symbolErrorCount.toLocaleString()}/${sim.numRealizations.toLocaleString()})`,
+          12,
+          height - 10
+        );
       }
     },
     [sim, params.pskPhaseOffsetDeg, signalSpaceView]
+  );
+
+  const renderEbN0Curve = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      palette: CanvasThemePalette,
+      isDark: boolean,
+      hoverPos: { x: number; y: number } | null
+    ) => {
+      const padL = 52;
+      const padR = 18;
+      const padT = 20;
+      const padB = 30;
+      const plotW = Math.max(60, width - padL - padR);
+      const plotH = Math.max(50, height - padT - padB);
+
+      const xMin = -10;
+      const xMax = 22;
+      const logMin = -6; // 10^-6
+      const logMax = 0; // 10^0
+
+      const mapX = (eb: number) => padL + ((eb - xMin) / (xMax - xMin)) * plotW;
+      const mapY = (prob: number) => {
+        const clamped = Math.max(Math.pow(10, logMin), Math.min(1, prob));
+        const lg = Math.log10(clamped);
+        return padT + ((logMax - lg) / (logMax - logMin)) * plotH;
+      };
+
+      // Log decade grid lines
+      ctx.font = '9.5px "JetBrains Mono", monospace';
+      for (let d = logMin; d <= logMax; d++) {
+        const y = mapY(Math.pow(10, d));
+        ctx.strokeStyle = d === 0 ? palette.axis : palette.gridMinor;
+        ctx.lineWidth = d === 0 ? 1.2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(padL + plotW, y);
+        ctx.stroke();
+
+        ctx.fillStyle = palette.inkMuted;
+        ctx.textAlign = 'right';
+        ctx.fillText(d === 0 ? '1' : `10^${d}`, padL - 6, y + 3);
+      }
+
+      // Vertical dB ticks including negative region highlight
+      const zeroX = mapX(0);
+      ctx.fillStyle = isDark ? 'rgba(248, 113, 113, 0.05)' : 'rgba(220, 38, 38, 0.035)';
+      ctx.fillRect(padL, padT, Math.max(0, zeroX - padL), plotH);
+
+      for (let db = -10; db <= 22; db += 4) {
+        const x = mapX(db);
+        ctx.strokeStyle = db === 0 ? palette.axisMuted : palette.gridMinor;
+        ctx.lineWidth = db === 0 ? 1.2 : 1;
+        if (db === 0) ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = palette.inkMuted;
+        ctx.textAlign = 'center';
+        ctx.fillText(`${db > 0 ? `+${db}` : db} dB`, x, padT + plotH + 14);
+      }
+
+      ctx.fillStyle = palette.inkMuted;
+      ctx.textAlign = 'center';
+      ctx.fillText('E_b / N₀ (dB)', padL + plotW / 2, height - 4);
+
+      // Draw each curve in family
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, padT, plotW, plotH);
+      ctx.clip();
+
+      for (const curve of sim.ebN0Curves) {
+        const cColor = getCurveColor(curve.orderM, isDark);
+        ctx.strokeStyle = cColor;
+        ctx.lineWidth = curve.isActive ? 2.6 : 1.5;
+        ctx.globalAlpha = curve.isActive ? 1 : 0.72;
+        if (!curve.isActive) ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        let started = false;
+        for (const pt of curve.points) {
+          const val = errorMetric === 'ber' ? pt.ber : pt.ser;
+          if (val < Math.pow(10, logMin - 0.5)) {
+            started = false;
+            continue;
+          }
+          const x = mapX(pt.ebN0Db);
+          const y = mapY(val);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
+
+      // Operating point vertical crosshair
+      const opX = mapX(sim.ebN0Db);
+      if (opX >= padL && opX <= padL + plotW) {
+        ctx.strokeStyle = palette.emerald;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(opX, padT);
+        ctx.lineTo(opX, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Theoretical point dot
+        const theoVal = errorMetric === 'ber' ? sim.theoreticalBer : sim.theoreticalSer;
+        const activeColor = getCurveColor(sim.orderM, isDark);
+        if (theoVal >= Math.pow(10, logMin)) {
+          const theoY = mapY(theoVal);
+          ctx.fillStyle = activeColor;
+          ctx.strokeStyle = palette.halo;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(opX, theoY, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Empirical Monte-Carlo marker (hollow diamond)
+        const empVal = errorMetric === 'ber' ? sim.empiricalBer : sim.empiricalSer;
+        if (empVal >= Math.pow(10, logMin)) {
+          const empY = mapY(empVal);
+          ctx.fillStyle = palette.surface;
+          ctx.strokeStyle = palette.ink;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(opX, empY - 5.5);
+          ctx.lineTo(opX + 5.5, empY);
+          ctx.lineTo(opX, empY + 5.5);
+          ctx.lineTo(opX - 5.5, empY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      // Axis frame
+      ctx.strokeStyle = palette.axis;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(padL, padT);
+      ctx.lineTo(padL, padT + plotH);
+      ctx.lineTo(padL + plotW, padT + plotH);
+      ctx.stroke();
+
+      // Negative SNR zone tag
+      ctx.fillStyle = colorWithAlpha(palette.red, 0.72);
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('← Negative Eb/N₀', padL + 5, padT + 11);
+
+      // Legend box (top right)
+      const legendW = 132;
+      const rowH = 14;
+      const legendH = 10 + (sim.ebN0Curves.length + 1) * rowH;
+      const lx = padL + plotW - legendW - 8;
+      const ly = padT + 6;
+      ctx.fillStyle = colorWithAlpha(palette.surface, 0.9);
+      ctx.strokeStyle = palette.gridMajor;
+      ctx.lineWidth = 1;
+      ctx.fillRect(lx, ly, legendW, legendH);
+      ctx.strokeRect(lx, ly, legendW, legendH);
+
+      sim.ebN0Curves.forEach((curve, idx) => {
+        const ry = ly + 13 + idx * rowH;
+        const cColor = getCurveColor(curve.orderM, isDark);
+        ctx.strokeStyle = cColor;
+        ctx.lineWidth = curve.isActive ? 2.5 : 1.4;
+        if (!curve.isActive) ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(lx + 8, ry - 3);
+        ctx.lineTo(lx + 24, ry - 3);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = curve.isActive ? palette.ink : palette.inkMuted;
+        ctx.font = curve.isActive
+          ? 'bold 9.5px "JetBrains Mono", monospace'
+          : '9.5px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${curve.label}${curve.isActive ? ' (active)' : ''}`, lx + 29, ry);
+      });
+
+      const empRowY = ly + 13 + sim.ebN0Curves.length * rowH;
+      ctx.fillStyle = palette.surface;
+      ctx.strokeStyle = palette.ink;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(lx + 16, empRowY - 6.5);
+      ctx.lineTo(lx + 19.5, empRowY - 3);
+      ctx.lineTo(lx + 16, empRowY + 0.5);
+      ctx.lineTo(lx + 12.5, empRowY - 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.fillText(`Sim (${formatCountCompact(sim.numRealizations)} sym)`, lx + 29, empRowY);
+
+      // Hover readout
+      if (hoverPos && hoverPos.x >= padL && hoverPos.x <= padL + plotW && hoverPos.y >= padT && hoverPos.y <= padT + plotH) {
+        const hoverEb = xMin + ((hoverPos.x - padL) / plotW) * (xMax - xMin);
+        const snappedIdx = Math.max(
+          0,
+          Math.min(
+            sim.ebN0Curves[0].points.length - 1,
+            Math.round((hoverEb - xMin) / 0.5)
+          )
+        );
+        ctx.strokeStyle = palette.inkMuted;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(hoverPos.x, padT);
+        ctx.lineTo(hoverPos.x, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const activeCurve = sim.ebN0Curves.find((c) => c.isActive) ?? sim.ebN0Curves[0];
+        const pt = activeCurve.points[snappedIdx];
+        const val = errorMetric === 'ber' ? pt.ber : pt.ser;
+        const label = `Eb/N₀=${pt.ebN0Db.toFixed(1)}dB · ${activeCurve.label} ${errorMetric.toUpperCase()}=${formatSciProb(val)}`;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        const tw = ctx.measureText(label).width + 12;
+        const bx = Math.min(padL + plotW - tw - 4, Math.max(padL + 4, hoverPos.x + 8));
+        ctx.fillStyle = palette.surface;
+        ctx.strokeStyle = palette.gridMajor;
+        ctx.fillRect(bx, padT + plotH - 22, tw, 18);
+        ctx.strokeRect(bx, padT + plotH - 22, tw, 18);
+        ctx.fillStyle = palette.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText(label, bx + 6, padT + plotH - 9);
+      }
+    },
+    [sim, errorMetric]
   );
 
   // ==========================================================================
@@ -1299,25 +1632,60 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
           </label>
         )}
 
-        <label className="block space-y-1 pt-1 border-t border-[#E6E4DD]">
-          <div className="flex justify-between font-mono text-[11px]">
-            <span className="text-[#585651]">AWGN SNR (E_s/N₀)</span>
-            <span className="font-bold text-[#059669] tabular-nums">
-              {params.snrDb.toFixed(1)} dB
+        <div className="pt-1 border-t border-[#E6E4DD] space-y-1.5">
+          <label className="block space-y-1">
+            <div className="flex justify-between font-mono text-[11px]">
+              <span className="text-[#585651]">SNR (E_s/N₀)</span>
+              <span
+                className={`font-bold tabular-nums ${
+                  params.snrDb < 0 ? 'text-[#DC2626]' : 'text-[#059669]'
+                }`}
+              >
+                {params.snrDb > 0 ? `+${params.snrDb.toFixed(1)}` : params.snrDb.toFixed(1)} dB
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-6}
+              max={24}
+              step={0.5}
+              value={params.snrDb}
+              onChange={(e) =>
+                setParams((p) => ({ ...p, snrDb: parseFloat(e.target.value) }))
+              }
+              className="w-full accent-[#059669] cursor-pointer"
+            />
+          </label>
+          <div className="flex justify-between font-mono text-[10px] text-[#75736E] tabular-nums">
+            <span>E_b/N₀ = {sim.ebN0Db > 0 ? `+${sim.ebN0Db.toFixed(1)}` : sim.ebN0Db.toFixed(1)} dB</span>
+            <span>{sim.symbolErrorCount.toLocaleString()} sym err</span>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between font-mono text-[10.5px]">
+            <span className="text-[#585651]">Realizations (N)</span>
+            <span className="font-bold text-[#1A1917] tabular-nums">
+              {sim.numRealizations.toLocaleString()} sym
             </span>
           </div>
-          <input
-            type="range"
-            min={2}
-            max={24}
-            step={0.5}
-            value={params.snrDb}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, snrDb: parseFloat(e.target.value) }))
-            }
-            className="w-full accent-[#059669] cursor-pointer"
-          />
-        </label>
+          <div className="grid grid-cols-4 gap-1">
+            {REALIZATION_PRESETS.map((cnt) => (
+              <button
+                key={cnt}
+                type="button"
+                onClick={() => setParams((p) => ({ ...p, numRealizations: cnt }))}
+                className={`py-1 rounded border text-[10.5px] font-mono font-semibold transition-colors cursor-pointer ${
+                  params.numRealizations === cnt
+                    ? 'bg-[#FBF4F0] border-[#C85A32] text-[#C85A32]'
+                    : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651] hover:text-[#1A1917]'
+                }`}
+              >
+                {formatCountCompact(cnt)}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <button
           type="button"
@@ -1480,13 +1848,57 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
             }
             footer={
               <>
-                <span>Drag to pan · Scroll to zoom · Double-click to reset</span>
+                <span>
+                  Shown: {sim.displayedScatterCount.toLocaleString()} / {sim.numRealizations.toLocaleString()} sym · Drag/scroll to zoom
+                </span>
                 <span className="tabular-nums">d_min = {sim.dMin.toFixed(3)}</span>
               </>
             }
           />
         </div>
       </div>
+
+      {/* Eb/N0 Theoretical vs Empirical Performance Curve */}
+      <LabCanvasCard
+        title={`${errorMetric.toUpperCase()} vs. E_b/N₀ Performance Curve (${params.scheme} Family)`}
+        subtitle={`Operating at E_b/N₀ = ${sim.ebN0Db > 0 ? `+${sim.ebN0Db.toFixed(1)}` : sim.ebN0Db.toFixed(1)} dB`}
+        heightClass="h-56 sm:h-60"
+        ariaLabel="M-ary Eb/N0 performance curve"
+        deps={[sim, errorMetric]}
+        isGridVisible={isGridVisible}
+        onRender={renderEbN0Curve}
+        rightMeta={
+          <div className="inline-flex rounded border border-[#E6E4DD] p-0.5 bg-[#FAF9F6]">
+            {(['ber', 'ser'] as ErrorCurveMetric[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setErrorMetric(mode)}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase cursor-pointer ${
+                  errorMetric === mode
+                    ? 'bg-white text-[#C85A32] font-bold shadow-2xs'
+                    : 'text-[#75736E] hover:text-[#1A1917]'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        }
+        footer={
+          <>
+            <span>
+              Theory: {errorMetric === 'ber' ? formatSciProb(sim.theoreticalBer) : formatSciProb(sim.theoreticalSer)} · Empirical ({sim.numRealizations.toLocaleString()} sym):{' '}
+              {errorMetric === 'ber' ? formatSciProb(sim.empiricalBer) : formatSciProb(sim.empiricalSer)}
+            </span>
+            <span className="tabular-nums">
+              {errorMetric === 'ber'
+                ? `${sim.bitErrorCount.toLocaleString()} bit err`
+                : `${sim.symbolErrorCount.toLocaleString()} sym err`}
+            </span>
+          </>
+        }
+      />
     </div>
   );
 
@@ -1502,6 +1914,7 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
               { id: 'waveforms', label: 'Waveforms' },
               { id: 'spectrum', label: 'Spectrum' },
               { id: 'constellation', label: 'Signal Space' },
+              { id: 'ebn0', label: 'Eb/N₀ Curve' },
             ] as const
           ).map((tab) => (
             <button
@@ -1558,8 +1971,48 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
             onRender={renderConstellation}
             footer={
               <>
-                <span>Drag to pan · Scroll to zoom · Double-click to reset</span>
+                <span>
+                  Shown: {sim.displayedScatterCount.toLocaleString()} / {sim.numRealizations.toLocaleString()} sym · Drag to pan · Scroll to zoom
+                </span>
                 <span className="tabular-nums">d_min = {sim.dMin.toFixed(3)}</span>
+              </>
+            }
+          />
+        )}
+        {fsActivePanel === 'ebn0' && (
+          <LabCanvasCard
+            title={`${errorMetric.toUpperCase()} vs. E_b/N₀ Curve (${params.scheme} Family)`}
+            cardClassName="flex-1 min-h-0"
+            heightClass="flex-1 min-h-[260px]"
+            ariaLabel="Fullscreen Eb/N0 curve"
+            deps={[sim, errorMetric, fsActivePanel]}
+            isGridVisible={isGridVisible}
+            onRender={renderEbN0Curve}
+            rightMeta={
+              <div className="inline-flex rounded border border-[#E6E4DD] p-0.5 bg-[#FAF9F6]">
+                {(['ber', 'ser'] as ErrorCurveMetric[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setErrorMetric(mode)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase cursor-pointer ${
+                      errorMetric === mode
+                        ? 'bg-white text-[#C85A32] font-bold shadow-2xs'
+                        : 'text-[#75736E] hover:text-[#1A1917]'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            }
+            footer={
+              <>
+                <span>
+                  Theory: {errorMetric === 'ber' ? formatSciProb(sim.theoreticalBer) : formatSciProb(sim.theoreticalSer)} · Empirical ({sim.numRealizations.toLocaleString()} sym):{' '}
+                  {errorMetric === 'ber' ? formatSciProb(sim.empiricalBer) : formatSciProb(sim.empiricalSer)}
+                </span>
+                <span className="tabular-nums">Eb/N₀ = {sim.ebN0Db.toFixed(1)} dB</span>
               </>
             }
           />
@@ -1609,14 +2062,20 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
             <span className="text-[#585651]">SNR</span>
             <input
               type="range"
-              min={2}
+              min={-6}
               max={24}
               step={0.5}
               value={params.snrDb}
               onChange={(e) => setParams((p) => ({ ...p, snrDb: parseFloat(e.target.value) }))}
               className="w-20 accent-[#059669] cursor-pointer"
             />
-            <span className="font-bold text-[#059669] tabular-nums">{params.snrDb.toFixed(1)}dB</span>
+            <span
+              className={`font-bold tabular-nums ${
+                params.snrDb < 0 ? 'text-[#DC2626]' : 'text-[#059669]'
+              }`}
+            >
+              {params.snrDb > 0 ? `+${params.snrDb.toFixed(1)}` : params.snrDb.toFixed(1)}dB
+            </span>
           </label>
 
           <div className="flex items-center gap-1.5 ml-auto">
@@ -1658,6 +2117,23 @@ export const Module3_7_MaryPassband: React.FC<DigitalLabProps> = ({
 
         {isFsExtraOpen && (
           <div className="mt-2 pt-2 border-t border-[#E6E4DD] flex flex-wrap items-center gap-4 text-[11px] font-mono">
+            <div className="flex items-center gap-1">
+              <span className="text-[#585651]">N:</span>
+              {REALIZATION_PRESETS.map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  onClick={() => setParams((p) => ({ ...p, numRealizations: cnt }))}
+                  className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                    params.numRealizations === cnt
+                      ? 'bg-[#C85A32] text-white border-[#C85A32] font-bold'
+                      : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+                  }`}
+                >
+                  {formatCountCompact(cnt)}
+                </button>
+              ))}
+            </div>
             <label className="flex items-center gap-1.5">
               <span className="text-[#585651]">R_s</span>
               <input

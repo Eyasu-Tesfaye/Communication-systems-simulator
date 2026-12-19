@@ -206,6 +206,7 @@ export interface MaryPassbandParams {
   fskToneHalfStepHz: number;
   pskPhaseOffsetDeg: number;
   snrDb: number;
+  numRealizations: number;
   noiseSeed: number;
 }
 
@@ -218,7 +219,8 @@ export const DEFAULT_MARY_PASSBAND_PARAMS: MaryPassbandParams = {
   rollOffAlpha: 0.35,
   fskToneHalfStepHz: 1.5,
   pskPhaseOffsetDeg: 0,
-  snrDb: 14,
+  snrDb: 12,
+  numRealizations: 10000,
   noiseSeed: 1,
 };
 
@@ -238,6 +240,7 @@ export interface QpskQamParams {
   carrierFreqHz: number;
   rollOffAlpha: number;
   snrDb: number;
+  numRealizations: number;
   noiseSeed: number;
 }
 
@@ -250,7 +253,8 @@ export const DEFAULT_QPSK_QAM_PARAMS: QpskQamParams = {
   symbolRateHz: 2.0,
   carrierFreqHz: 12,
   rollOffAlpha: 0.35,
-  snrDb: 16,
+  snrDb: 14,
+  numRealizations: 10000,
   noiseSeed: 1,
 };
 

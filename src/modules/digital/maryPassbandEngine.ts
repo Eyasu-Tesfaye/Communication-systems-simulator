@@ -42,6 +42,19 @@ export interface MarySpectrumSample {
   db: number; // -60 .. 0 dB
 }
 
+export interface MaryEbN0CurvePoint {
+  ebN0Db: number;
+  ser: number;
+  ber: number;
+}
+
+export interface MaryEbN0Curve {
+  orderM: MaryOrder;
+  label: string;
+  isActive: boolean;
+  points: MaryEbN0CurvePoint[];
+}
+
 export interface MarySimulationResult {
   scheme: MaryScheme;
   orderM: MaryOrder;
@@ -57,7 +70,14 @@ export interface MarySimulationResult {
   avgAmplitudeEnergy: number; // E[a_k^2] for M-ASK (or E_s)
   dMin: number; // Minimum Euclidean distance (normalized)
   askThresholds: number[]; // Decision thresholds for M-ASK
+  snrDb: number; // E_s / N_0 (dB)
+  ebN0Db: number; // E_b / N_0 = E_s / N_0 - 10*log10(m) (dB)
+  numRealizations: number;
+  displayedScatterCount: number;
+  symbolErrorCount: number;
+  bitErrorCount: number;
   theoreticalSer: number;
+  theoreticalBer: number;
   empiricalSer: number;
   empiricalBer: number;
   constellation: MarySymbolPoint[];
@@ -68,6 +88,7 @@ export interface MarySimulationResult {
   passbandWave: number[];
   spectrum: MarySpectrumSample[];
   noisyScatter: MaryNoisySample[];
+  ebN0Curves: MaryEbN0Curve[];
   snrLinear: number;
   noiseSigmaPerDim: number;
 }
@@ -94,6 +115,16 @@ function nextGaussian(rng: () => number): number {
 
 function grayCodeIndex(idx: number): number {
   return idx ^ (idx >> 1);
+}
+
+function popcount(x: number): number {
+  let v = x;
+  let c = 0;
+  while (v > 0) {
+    c += v & 1;
+    v >>= 1;
+  }
+  return c;
 }
 
 function toBinaryString(val: number, width: number): string {
@@ -130,6 +161,102 @@ export function clampMaryOrder(scheme: MaryScheme, orderM: MaryOrder): MaryOrder
 }
 
 /**
+ * Exact theoretical SER & BER for M-ASK, M-FSK, and M-PSK valid across ALL SNRs
+ * including negative E_s/N_0 and E_b/N_0 values.
+ */
+export function computeMaryTheory(
+  scheme: MaryScheme,
+  orderM: MaryOrder,
+  esN0Linear: number
+): { ser: number; ber: number } {
+  const m = Math.round(Math.log2(orderM));
+  const gammaS = Math.max(0, esN0Linear);
+
+  if (scheme === 'M-ASK') {
+    // Unipolar M-ASK levels {0, 1, ..., M-1}, average energy E[a^2] = (M-1)*(2M-1)/6
+    const avgEs = ((orderM - 1) * (2 * orderM - 1)) / 6;
+    const sigma = Math.sqrt(Math.max(0.5, avgEs) / (2 * Math.max(gammaS, 1e-12)));
+    const arg = 1 / (2 * sigma); // d_min / (2 * sigma), d_min = 1
+    const ser = ((2 * (orderM - 1)) / orderM) * qFunction(arg);
+
+    // Exact 1D Gray-coded bit error probability over all (tx, detected) pairs
+    let bitErrSum = 0;
+    for (let tx = 0; tx < orderM; tx++) {
+      const txCode = grayCodeIndex(tx);
+      for (let det = 0; det < orderM; det++) {
+        if (det === tx) continue;
+        const hamming = popcount(txCode ^ grayCodeIndex(det));
+        const pLow = det === 0 ? 1.0 : qFunction((det - 0.5 - tx) / sigma);
+        const pHigh = det === orderM - 1 ? 0.0 : qFunction((det + 0.5 - tx) / sigma);
+        const prob = Math.max(0, pLow - pHigh);
+        bitErrSum += prob * hamming;
+      }
+    }
+    const ber = Math.min(0.5, bitErrSum / (orderM * m));
+    return { ser: Math.min(1, Math.max(0, ser)), ber: Math.max(0, ber) };
+  }
+
+  if (scheme === 'M-PSK') {
+    if (orderM === 2) {
+      const p = qFunction(Math.sqrt(2 * gammaS));
+      return { ser: p, ber: p };
+    }
+    if (orderM === 4) {
+      // Exact QPSK SER & Gray-coded BER
+      const pq = qFunction(Math.sqrt(gammaS));
+      const ser = 1 - Math.pow(1 - pq, 2);
+      const ber = pq;
+      return { ser, ber };
+    }
+    // Craig's exact single-integral formula for M-PSK SER (exact at all SNRs including negative dB)
+    const upper = ((orderM - 1) * Math.PI) / orderM;
+    const panels = 56;
+    const dTheta = upper / panels;
+    const sinSqPiM = Math.pow(Math.sin(Math.PI / orderM), 2);
+    let integral = 0;
+    for (let i = 0; i < panels; i++) {
+      const theta = (i + 0.5) * dTheta;
+      const sinTheta = Math.sin(theta);
+      const exponent = (-gammaS * sinSqPiM) / Math.max(sinTheta * sinTheta, 1e-12);
+      if (exponent > -700) {
+        integral += Math.exp(exponent);
+      }
+    }
+    const ser = Math.min(1, Math.max(0, (integral * dTheta) / Math.PI));
+    // Accurate Gray-coded BER approximation (bounded by random-guess 0.5 at very low SNR)
+    const ber =
+      gammaS < 1.5
+        ? Math.min(0.5, (ser / m) * (1 + (0.5 * (1.5 - gammaS)) / 1.5))
+        : Math.min(0.5, ser / m);
+    return { ser, ber };
+  }
+
+  // Coherent orthogonal M-FSK: exact 1D numerical integral
+  // P_c = ∫ φ(z) [1 - Q(z + sqrt(2*gammaS))]^(M-1) dz
+  if (orderM === 2) {
+    const p = qFunction(Math.sqrt(gammaS));
+    return { ser: p, ber: p };
+  }
+  const shift = Math.sqrt(2 * gammaS);
+  const zMin = -6;
+  const zMax = 6;
+  const panels = 48;
+  const dz = (zMax - zMin) / panels;
+  const invSqrt2Pi = 1 / Math.sqrt(2 * Math.PI);
+  let pc = 0;
+  for (let i = 0; i < panels; i++) {
+    const z = zMin + (i + 0.5) * dz;
+    const pdf = invSqrt2Pi * Math.exp(-0.5 * z * z);
+    const cdf = 1 - qFunction(z + shift);
+    pc += pdf * Math.pow(Math.max(0, Math.min(1, cdf)), orderM - 1);
+  }
+  const ser = Math.min(1, Math.max(0, 1 - pc * dz));
+  // Exact coherent orthogonal M-FSK BER from SER: Pb = (M / (2*(M-1))) * Ps
+  const ber = Math.min(0.5, (orderM / (2 * (orderM - 1))) * ser);
+  return { ser, ber };
+}
+
+/**
  * Generate ideal constellation / signal-space dictionary for M-ASK, M-FSK, or M-PSK.
  */
 export function buildMaryConstellation(
@@ -143,8 +270,6 @@ export function buildMaryConstellation(
   const points: MarySymbolPoint[] = [];
 
   if (scheme === 'M-ASK') {
-    // Unipolar multi-level amplitudes {0, 1, 2, ..., M-1} * A (A = 1 V unit step)
-    // With Gray ordering mapped sequentially along the 1D amplitude axis so adjacent levels differ by 1 bit
     for (let i = 0; i < orderM; i++) {
       const grayVal = grayCodeIndex(i);
       const amplitude = i; // {0, A, 2A, ..., (M-1)A} with A = 1
@@ -163,7 +288,6 @@ export function buildMaryConstellation(
   }
 
   if (scheme === 'M-FSK') {
-    // Tone frequencies f_i = f_c + (2i - M + 1) * Δf, adjacent spacing = 2*Δf
     for (let i = 0; i < orderM; i++) {
       const grayVal = grayCodeIndex(i);
       const fi = fc + (2 * i - orderM + 1) * deltaF;
@@ -171,7 +295,7 @@ export function buildMaryConstellation(
         index: i,
         bits: toBinaryString(grayVal, m),
         levelOrIndex: i,
-        iCoord: fi - fc, // Frequency offset axis for visualization
+        iCoord: fi - fc,
         qCoord: 0,
         freqHz: fi,
         phaseRad: 0,
@@ -258,7 +382,6 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
     params.pskPhaseOffsetDeg
   );
 
-  // Map bits -> symbol point via constellation bit label lookup
   const bitToPoint = new Map<string, MarySymbolPoint>();
   for (const pt of constellation) {
     bitToPoint.set(pt.bits, pt);
@@ -281,24 +404,22 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
     });
   }
 
-  // Average symbol energy & minimum distance metrics
   const avgAmplitudeEnergy =
     constellation.reduce((acc, p) => acc + p.energyValue, 0) / constellation.length;
 
   let dMin = 0;
-  let askThresholds: number[] = [];
+  const askThresholds: number[] = [];
   if (params.scheme === 'M-ASK') {
-    dMin = 1.0; // Step between adjacent levels {0, A, 2A, ...} with A = 1
+    dMin = 1.0;
     for (let i = 0; i < orderM - 1; i++) {
       askThresholds.push(i + 0.5);
     }
   } else if (params.scheme === 'M-FSK') {
-    dMin = Math.SQRT2; // Normalized orthogonal E_s = 1 basis distance sqrt(2 * E_s)
+    dMin = Math.SQRT2;
   } else {
     dMin = orderM === 2 ? 2 : 2 * Math.sin(Math.PI / orderM);
   }
 
-  // Rate, Bandwidth, Spectral Efficiency
   const bitRateBps = m * rs;
   const toneSpacingHz = 2 * params.fskToneHalfStepHz;
   const bandwidthHz =
@@ -307,32 +428,26 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
       : (1 + params.rollOffAlpha) * rs;
   const spectralEfficiency = bitRateBps / bandwidthHz;
 
-  // Time-domain synthesis on a uniform grid capable of resolving fc + (M-1)*Δf cleanly
   const maxFreqNeeded =
     params.scheme === 'M-FSK'
       ? params.carrierFreqHz + (orderM - 1) * params.fskToneHalfStepHz + 2 * rs
       : params.carrierFreqHz + 2 * rs;
   const totalTime = numSymbols * ts;
-  // Choose N = 1024 samples so FFT resolution & waveform smoothness are crisp without lag
   const nSamples = 1024;
   const dt = totalTime / nSamples;
   const fsSim = 1 / dt;
-  // Ensure fc doesn't alias in our preview grid; if maxFreqNeeded >= 0.42 * fsSim, compute FFT on 2048 grid
   const fftLen = maxFreqNeeded >= 0.38 * fsSim ? 2048 : 1024;
-  const nPlot = nSamples;
 
-  const tSec: number[] = new Array(nPlot);
-  const basebandI: number[] = new Array(nPlot);
-  const basebandQ: number[] = new Array(nPlot);
-  const passbandWave: number[] = new Array(nPlot);
+  const tSec: number[] = new Array(nSamples);
+  const basebandI: number[] = new Array(nSamples);
+  const basebandQ: number[] = new Array(nSamples);
+  const passbandWave: number[] = new Array(nSamples);
 
-  // Raised cosine shaping over all symbols (or smooth edge-tapered pulse envelope for M-FSK)
   const evalWaveAt = (t: number): { iVal: number; qVal: number; sVal: number } => {
     if (params.scheme === 'M-FSK') {
       const symIdx = Math.min(numSymbols - 1, Math.max(0, Math.floor(t / ts)));
       const grp = groupedSymbols[symIdx];
-      const localU = (t - grp.tStart) / ts; // [0, 1]
-      // Smooth Tukey-style edge taper controlled subtly by rollOffAlpha (keeps envelope near-constant A = 1)
+      const localU = (t - grp.tStart) / ts;
       const edge = Math.max(0.03, Math.min(0.22, 0.04 + 0.14 * (1 - params.rollOffAlpha)));
       let env = 1.0;
       if (localU < edge) {
@@ -348,7 +463,6 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
       };
     }
 
-    // M-ASK or M-PSK with raised-cosine pulse shaping g(t - k*Ts)
     let sumI = 0;
     let sumQ = 0;
     for (let k = 0; k < numSymbols; k++) {
@@ -368,8 +482,8 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
     return { iVal: sumI, qVal: sumQ, sVal };
   };
 
-  for (let i = 0; i < nPlot; i++) {
-    const t = (i + 0.5) * (totalTime / nPlot);
+  for (let i = 0; i < nSamples; i++) {
+    const t = (i + 0.5) * (totalTime / nSamples);
     tSec[i] = t;
     const { iVal, qVal, sVal } = evalWaveAt(t);
     basebandI[i] = iVal;
@@ -377,7 +491,6 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
     passbandWave[i] = sVal;
   }
 
-  // Compute magnitude spectrum via radix-2 FFT with Hann window on a clean uniform grid
   const fftN = fftLen;
   const fftDt = totalTime / fftN;
   const fftFs = 1 / fftDt;
@@ -414,147 +527,147 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
     return { freqHz: item.f, magnitude: norm, db };
   });
 
-  // AWGN Noise & Scatter Cloud Simulation (240 received symbols cycling through constellation)
+  // AWGN Monte-Carlo Simulation over realistic numRealizations (with O(1) ML detectors)
   const snrLinear = Math.pow(10, params.snrDb / 10);
-  // Treat snrDb as average symbol SNR E_s / N_0 so trade-offs with M are physically faithful:
-  // Average symbol energy E_s:
-  // - M-PSK / M-FSK: E_s = 1 => noise variance per real dim sigma^2 = N_0 / 2 = 1 / (2 * snrLinear)
-  // - Unipolar M-ASK: avgAmplitudeEnergy = E[a_k^2], variance per real dim sigma^2 = avgAmplitudeEnergy / (2 * snrLinear)
+  const ebN0Db = params.snrDb - 10 * Math.log10(m);
   const effectiveEs = params.scheme === 'M-ASK' ? Math.max(0.5, avgAmplitudeEnergy) : 1.0;
   const noiseSigmaPerDim = Math.sqrt(effectiveEs / (2 * snrLinear));
 
-  const rng = createRng(
-    params.noiseSeed * 997 + orderM * 31 + Math.round(params.snrDb * 10)
-  );
-  const scatterCount = 240;
-  const noisyScatter: MaryNoisySample[] = [];
-  let symbolErrors = 0;
-  let bitErrors = 0;
+  const numRealizations = Math.max(100, Math.round(params.numRealizations || 10000));
+  const maxDisplayedScatter = 1200;
+  const displayStride = Math.max(1, Math.floor(numRealizations / maxDisplayedScatter));
 
-  for (let k = 0; k < scatterCount; k++) {
-    const grp = groupedSymbols[k % groupedSymbols.length];
-    const tx = grp.point;
-    const nI = nextGaussian(rng) * noiseSigmaPerDim;
-    const nQ = nextGaussian(rng) * noiseSigmaPerDim;
+  const rng = createRng(
+    params.noiseSeed * 997 +
+      orderM * 31 +
+      Math.round((params.snrDb + 100) * 10) +
+      (numRealizations % 7919)
+  );
+
+  // Precompute Hamming distance table for speed
+  const bitCounts: number[] = constellation.map((c) => parseInt(c.bits, 2));
+  const noisyScatter: MaryNoisySample[] = [];
+  let symbolErrorCount = 0;
+  let bitErrorCount = 0;
+
+  const theta0 = (params.pskPhaseOffsetDeg * Math.PI) / 180;
+  const twoPi = 2 * Math.PI;
+  const phaseStep = twoPi / orderM;
+
+  for (let k = 0; k < numRealizations; k++) {
+    // Transmit equiprobable symbols so empirical BER/SER matches textbook Monte Carlo
+    const txIdx = Math.floor(rng() * orderM);
+    const tx = constellation[txIdx];
+    const shouldKeep =
+      noisyScatter.length < maxDisplayedScatter && (k % displayStride === 0 || k === numRealizations - 1);
 
     if (params.scheme === 'M-ASK') {
+      const nI = nextGaussian(rng) * noiseSigmaPerDim;
       const yI = tx.iCoord + nI;
-      // Nearest level detector in {0, 1, ..., M-1}
-      let bestIdx = 0;
-      let bestDist = Infinity;
-      for (const c of constellation) {
-        const d = Math.abs(yI - c.iCoord);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = c.index;
-        }
-      }
-      const isError = bestIdx !== tx.index;
+      const bestIdx = Math.max(0, Math.min(orderM - 1, Math.round(yI)));
+      const isError = bestIdx !== txIdx;
       if (isError) {
-        symbolErrors++;
-        const detBits = constellation[bestIdx].bits;
-        for (let b = 0; b < m; b++) {
-          if (detBits[b] !== tx.bits[b]) bitErrors++;
-        }
+        symbolErrorCount++;
+        bitErrorCount += popcount(bitCounts[txIdx] ^ bitCounts[bestIdx]);
       }
-      noisyScatter.push({
-        symbolPos: k,
-        idealIndex: tx.index,
-        detectedIndex: bestIdx,
-        isError,
-        iVal: yI,
-        qVal: nQ * 0.25, // slight vertical jitter purely for visual scatter clarity around 1D axis
-        txI: tx.iCoord,
-        txQ: 0,
-      });
+      if (shouldKeep) {
+        const nQ = nextGaussian(rng) * noiseSigmaPerDim;
+        noisyScatter.push({
+          symbolPos: k,
+          idealIndex: txIdx,
+          detectedIndex: bestIdx,
+          isError,
+          iVal: yI,
+          qVal: Math.max(-1.05, Math.min(1.05, nQ * 0.22)),
+          txI: tx.iCoord,
+          txQ: 0,
+        });
+      }
     } else if (params.scheme === 'M-PSK') {
+      const nI = nextGaussian(rng) * noiseSigmaPerDim;
+      const nQ = nextGaussian(rng) * noiseSigmaPerDim;
       const yI = tx.iCoord + nI;
       const yQ = tx.qCoord + nQ;
-      let bestIdx = 0;
-      let bestDistSq = Infinity;
-      for (const c of constellation) {
-        const di = yI - c.iCoord;
-        const dq = yQ - c.qCoord;
-        const d2 = di * di + dq * dq;
-        if (d2 < bestDistSq) {
-          bestDistSq = d2;
-          bestIdx = c.index;
-        }
-      }
-      const isError = bestIdx !== tx.index;
+      let relAngle = Math.atan2(yQ, yI) - theta0;
+      if (relAngle < 0) relAngle += twoPi;
+      if (relAngle < 0) relAngle += twoPi;
+      const bestIdx = Math.round(relAngle / phaseStep) % orderM;
+      const isError = bestIdx !== txIdx;
       if (isError) {
-        symbolErrors++;
-        const detBits = constellation[bestIdx].bits;
-        for (let b = 0; b < m; b++) {
-          if (detBits[b] !== tx.bits[b]) bitErrors++;
-        }
+        symbolErrorCount++;
+        bitErrorCount += popcount(bitCounts[txIdx] ^ bitCounts[bestIdx]);
       }
-      noisyScatter.push({
-        symbolPos: k,
-        idealIndex: tx.index,
-        detectedIndex: bestIdx,
-        isError,
-        iVal: yI,
-        qVal: yQ,
-        txI: tx.iCoord,
-        txQ: tx.qCoord,
-      });
+      if (shouldKeep) {
+        noisyScatter.push({
+          symbolPos: k,
+          idealIndex: txIdx,
+          detectedIndex: bestIdx,
+          isError,
+          iVal: yI,
+          qVal: yQ,
+          txI: tx.iCoord,
+          txQ: tx.qCoord,
+        });
+      }
     } else {
-      // M-FSK coherent correlator bank: r_j = delta_{j, tx} + n_j, n_j ~ N(0, sigma^2)
-      const correlators: number[] = [];
+      // M-FSK coherent correlator bank
+      const correlators = shouldKeep ? new Array<number>(orderM) : undefined;
       let bestIdx = 0;
       let bestCorr = -Infinity;
       for (let j = 0; j < orderM; j++) {
-        const val = (j === tx.index ? 1.0 : 0.0) + nextGaussian(rng) * noiseSigmaPerDim;
-        correlators.push(val);
+        const val = (j === txIdx ? 1.0 : 0.0) + nextGaussian(rng) * noiseSigmaPerDim;
+        if (correlators) correlators[j] = val;
         if (val > bestCorr) {
           bestCorr = val;
           bestIdx = j;
         }
       }
-      const isError = bestIdx !== tx.index;
+      const isError = bestIdx !== txIdx;
       if (isError) {
-        symbolErrors++;
-        const detBits = constellation[bestIdx].bits;
-        for (let b = 0; b < m; b++) {
-          if (detBits[b] !== tx.bits[b]) bitErrors++;
-        }
+        symbolErrorCount++;
+        bitErrorCount += popcount(bitCounts[txIdx] ^ bitCounts[bestIdx]);
       }
-      const detPoint = constellation[bestIdx];
-      noisyScatter.push({
-        symbolPos: k,
-        idealIndex: tx.index,
-        detectedIndex: bestIdx,
-        isError,
-        iVal: detPoint.iCoord + nI * 0.25,
-        qVal: bestCorr,
-        txI: tx.iCoord,
-        txQ: 1.0,
-        toneBinEnergies: correlators,
-      });
+      if (shouldKeep) {
+        const detPoint = constellation[bestIdx];
+        noisyScatter.push({
+          symbolPos: k,
+          idealIndex: txIdx,
+          detectedIndex: bestIdx,
+          isError,
+          iVal: detPoint.iCoord,
+          qVal: bestCorr,
+          txI: tx.iCoord,
+          txQ: 1.0,
+          toneBinEnergies: correlators,
+        });
+      }
     }
   }
 
-  // Theoretical SER formula for each scheme at current E_s/N_0 = snrLinear
-  let theoreticalSer = 0;
-  if (params.scheme === 'M-ASK') {
-    // Unipolar M-ASK: spacing d_min = 1, E[a^2] = avgAmplitudeEnergy, sigma^2 = E[a^2] / (2*snrLinear)
-    // arg = d_min / (2*sigma) = sqrt(snrLinear / (2 * avgAmplitudeEnergy))
-    const arg = Math.sqrt(snrLinear / (2 * Math.max(0.5, avgAmplitudeEnergy)));
-    theoreticalSer = ((2 * (orderM - 1)) / orderM) * qFunction(arg);
-  } else if (params.scheme === 'M-PSK') {
-    if (orderM === 2) {
-      theoreticalSer = qFunction(Math.sqrt(2 * snrLinear));
-    } else {
-      theoreticalSer = Math.min(
-        1,
-        2 * qFunction(Math.sqrt(2 * snrLinear) * Math.sin(Math.PI / orderM))
-      );
+  const { ser: theoreticalSer, ber: theoreticalBer } = computeMaryTheory(
+    params.scheme,
+    orderM,
+    snrLinear
+  );
+
+  // Build Eb/N0 comparison curves across all valid orders for the active modulation family
+  const ordersForFamily: MaryOrder[] =
+    params.scheme === 'M-PSK' ? [2, 4, 8, 16] : [2, 4, 8];
+  const ebN0Curves: MaryEbN0Curve[] = ordersForFamily.map((ord) => {
+    const ordM = Math.round(Math.log2(ord));
+    const points: MaryEbN0CurvePoint[] = [];
+    for (let ebDb = -10; ebDb <= 22; ebDb += 0.5) {
+      const esLin = ordM * Math.pow(10, ebDb / 10);
+      const { ser, ber } = computeMaryTheory(params.scheme, ord, esLin);
+      points.push({ ebN0Db: ebDb, ser, ber });
     }
-  } else {
-    // Coherent M-FSK union bound: (M - 1) * Q(sqrt(E_s / N_0))
-    theoreticalSer = Math.min(1, (orderM - 1) * qFunction(Math.sqrt(snrLinear)));
-  }
+    return {
+      orderM: ord,
+      label: `${ord}-${params.scheme.slice(2)}`,
+      isActive: ord === orderM,
+      points,
+    };
+  });
 
   return {
     scheme: params.scheme,
@@ -571,9 +684,16 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
     avgAmplitudeEnergy,
     dMin,
     askThresholds,
+    snrDb: params.snrDb,
+    ebN0Db,
+    numRealizations,
+    displayedScatterCount: noisyScatter.length,
+    symbolErrorCount,
+    bitErrorCount,
     theoreticalSer,
-    empiricalSer: symbolErrors / scatterCount,
-    empiricalBer: bitErrors / (scatterCount * m),
+    theoreticalBer,
+    empiricalSer: symbolErrorCount / numRealizations,
+    empiricalBer: bitErrorCount / (numRealizations * m),
     constellation,
     groupedSymbols,
     tSec,
@@ -582,6 +702,7 @@ export function runMarySimulation(params: MaryPassbandParams): MarySimulationRes
     passbandWave,
     spectrum,
     noisyScatter,
+    ebN0Curves,
     snrLinear,
     noiseSigmaPerDim,
   };

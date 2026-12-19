@@ -41,6 +41,22 @@ export interface QamSpectrumSample {
   db: number;
 }
 
+export interface QamEbN0CurvePoint {
+  ebN0Db: number;
+  ser: number;
+  ber: number;
+}
+
+export interface QamEbN0Curve {
+  id: string;
+  orderM: QamOrder;
+  label: string;
+  isActive: boolean;
+  isDashedRef?: boolean;
+  colorKey: 'QPSK' | '16-QAM' | '64-QAM' | 'gray' | 'binary';
+  points: QamEbN0CurvePoint[];
+}
+
 export interface QamSimulationResult {
   scheme: QpskQamScheme;
   orderM: QamOrder;
@@ -58,6 +74,12 @@ export interface QamSimulationResult {
   qpskRefDMin: number; // sqrt(2) at E_s = 1
   paprDb: number; // Peak-to-average power ratio (dB) of constellation points
   avgEnergy: number; // E[|a_k|^2] = 1.000
+  snrDb: number; // E_s / N_0 (dB)
+  ebN0Db: number; // E_b / N_0 (dB)
+  numRealizations: number;
+  displayedScatterCount: number;
+  symbolErrorCount: number;
+  bitErrorCount: number;
   theoreticalSer: number;
   theoreticalBerApprox: number;
   qpskRefSer: number;
@@ -73,6 +95,7 @@ export interface QamSimulationResult {
   passbandWave: number[];
   spectrum: QamSpectrumSample[];
   noisyScatter: QamNoisySample[];
+  ebN0Curves: QamEbN0Curve[];
   noiseSigmaPerDim: number;
 }
 
@@ -97,6 +120,16 @@ function nextGaussian(rng: () => number): number {
 
 function grayCode(n: number): number {
   return n ^ (n >> 1);
+}
+
+function popcount(x: number): number {
+  let v = x;
+  let c = 0;
+  while (v > 0) {
+    c += v & 1;
+    v >>= 1;
+  }
+  return c;
 }
 
 function toBin(n: number, bits: number): string {
@@ -160,11 +193,52 @@ function fftRadix2(re: Float64Array, im: Float64Array): void {
 }
 
 /**
+ * Exact theoretical SER and BER for square M-QAM (QPSK, 16-QAM, 64-QAM)
+ * across ALL SNRs including negative dB, supporting both Gray and Binary mappings.
+ */
+export function computeSquareQamTheory(
+  orderM: QamOrder,
+  esN0Linear: number,
+  grayCoded: boolean
+): { ser: number; ber: number } {
+  const gridSide = Math.round(Math.sqrt(orderM)); // 2, 4, or 8
+  const axisBits = Math.round(Math.log2(gridSide)); // 1, 2, or 3
+  const normDivisor = Math.sqrt((2 * (orderM - 1)) / 3);
+  const gammaS = Math.max(0, esN0Linear);
+
+  // Exact square M-QAM SER
+  const pOneDim =
+    2 * (1 - 1 / gridSide) * qFunction(Math.sqrt((3 * gammaS) / (orderM - 1)));
+  const ser = Math.min(1, Math.max(0, 1 - Math.pow(1 - pOneDim, 2)));
+
+  // Exact 1D PAM BER along one orthogonal axis (identical for I and Q)
+  if (gammaS <= 1e-12) {
+    return { ser: (orderM - 1) / orderM, ber: 0.5 };
+  }
+  const sigma = Math.sqrt(1 / (2 * gammaS));
+  let bitErrSum = 0;
+  for (let tx = 0; tx < gridSide; tx++) {
+    const mu = -(gridSide - 1) + 2 * tx;
+    const txNorm = mu / normDivisor;
+    const txCode = grayCoded ? grayCode(tx) : tx;
+    for (let det = 0; det < gridSide; det++) {
+      if (det === tx) continue;
+      const detCode = grayCoded ? grayCode(det) : det;
+      const hamming = popcount(txCode ^ detCode);
+      const bLow = (-(gridSide - 1) + 2 * det - 1) / normDivisor;
+      const bHigh = (-(gridSide - 1) + 2 * det + 1) / normDivisor;
+      const pLow = det === 0 ? 1.0 : qFunction((bLow - txNorm) / sigma);
+      const pHigh = det === gridSide - 1 ? 0.0 : qFunction((bHigh - txNorm) / sigma);
+      const prob = Math.max(0, pLow - pHigh);
+      bitErrSum += prob * hamming;
+    }
+  }
+  const ber = Math.min(0.5, Math.max(0, bitErrSum / (gridSide * axisBits)));
+  return { ser, ber };
+}
+
+/**
  * Build square QPSK (4-QAM) or M-QAM (16-QAM, 64-QAM) constellation normalized to unit energy E[|a_k|^2] = 1.
- * Normalization factor for odd-integer grid {±1, ±3, ..., ±(L-1)} is sqrt((2/3)*(M - 1)):
- *   M=4  (QPSK):   sqrt(2)
- *   M=16 (16-QAM): sqrt(10)
- *   M=64 (64-QAM): sqrt(42)
  */
 export function buildSquareQamConstellation(
   orderM: QamOrder,
@@ -185,11 +259,9 @@ export function buildSquareQamConstellation(
   const points: QamConstellationPoint[] = [];
   let idx = 0;
   for (let row = 0; row < gridSide; row++) {
-    // Top-to-bottom along Q (+(L-1) down to -(L-1))
     const rawQ = gridSide - 1 - 2 * row;
     const qCode = grayCoded ? grayCode(row) : row;
     for (let col = 0; col < gridSide; col++) {
-      // Left-to-right along I (-(L-1) to +(L-1))
       const rawI = -(gridSide - 1) + 2 * col;
       const iCode = grayCoded ? grayCode(col) : col;
       const bits = toBin(iCode, axisBits) + toBin(qCode, axisBits);
@@ -206,7 +278,6 @@ export function buildSquareQamConstellation(
     }
   }
 
-  // Decision boundaries sit halfway between odd integers: 0, ±2, ±4, ... divided by normDivisor
   const decisionAxisCoords: number[] = [];
   for (let b = -(gridSide - 2); b <= gridSide - 2; b += 2) {
     decisionAxisCoords.push(b / normDivisor);
@@ -216,7 +287,8 @@ export function buildSquareQamConstellation(
 }
 
 export function runQpskQamSimulation(params: QpskQamParams): QamSimulationResult {
-  const orderM: QamOrder = params.scheme === 'QPSK' ? 4 : params.qamOrder === 4 ? 16 : params.qamOrder;
+  const orderM: QamOrder =
+    params.scheme === 'QPSK' ? 4 : params.qamOrder === 4 ? 16 : params.qamOrder;
   const m = Math.round(Math.log2(orderM)); // 2, 4, or 6
   const cleanBits = params.bitSequence.replace(/[^01]/g, '') || '1011001011100101';
   const rem = cleanBits.length % m;
@@ -256,7 +328,6 @@ export function runQpskQamSimulation(params: QpskQamParams): QamSimulationResult
   );
   const paprDb = 10 * Math.log10(Math.max(1, peakEnergy / avgEnergy));
 
-  // d_min = sqrt(6 * E_s / (M - 1)), with E_s = 1
   const dMin = Math.sqrt(6 / (orderM - 1));
   const qpskRefDMin = Math.SQRT2;
 
@@ -264,7 +335,6 @@ export function runQpskQamSimulation(params: QpskQamParams): QamSimulationResult
   const bandwidthHz = (1 + params.rollOffAlpha) * rs;
   const spectralEfficiency = bitRateBps / bandwidthHz;
 
-  // Quadrature baseband I(t), Q(t) and passband s(t) = I(t)cos(2πfct) - Q(t)sin(2πfct)
   const totalTime = numSymbols * ts;
   const nPlot = 1024;
   const tSec: number[] = new Array(nPlot);
@@ -301,7 +371,6 @@ export function runQpskQamSimulation(params: QpskQamParams): QamSimulationResult
     passbandWave[i] = sVal;
   }
 
-  // Magnitude spectrum
   const fftN = params.carrierFreqHz + 3 * rs >= 0.35 * (nPlot / totalTime) ? 2048 : 1024;
   const fftDt = totalTime / fftN;
   const fftFs = 1 / fftDt;
@@ -315,7 +384,10 @@ export function runQpskQamSimulation(params: QpskQamParams): QamSimulationResult
   }
   fftRadix2(re, im);
 
-  const maxFreq = Math.min(fftFs * 0.48, Math.max(params.carrierFreqHz + 4 * rs, params.carrierFreqHz * 1.8));
+  const maxFreq = Math.min(
+    fftFs * 0.48,
+    Math.max(params.carrierFreqHz + 4 * rs, params.carrierFreqHz * 1.8)
+  );
   const halfBins = fftN >> 1;
   const rawSpec: Array<{ f: number; mag: number }> = [];
   let peakMag = 1e-12;
@@ -335,67 +407,114 @@ export function runQpskQamSimulation(params: QpskQamParams): QamSimulationResult
     };
   });
 
-  // AWGN received scatter y_k = a_k + n_k (E_s = 1 => sigma^2 = 1 / (2 * E_s/N_0))
+  // AWGN Monte-Carlo over realistic numRealizations using O(1) rectangular ML detector
   const snrLinear = Math.pow(10, params.snrDb / 10);
+  const ebN0Db = params.snrDb - 10 * Math.log10(m);
   const noiseSigmaPerDim = Math.sqrt(1 / (2 * snrLinear));
+  const numRealizations = Math.max(100, Math.round(params.numRealizations || 10000));
+  const maxDisplayedScatter = 1280;
+  const displayStride = Math.max(1, Math.floor(numRealizations / maxDisplayedScatter));
+
   const rng = createRng(
     params.noiseSeed * 997 +
       orderM * 41 +
       (params.grayCoded ? 7 : 0) +
-      Math.round(params.snrDb * 10)
+      Math.round((params.snrDb + 100) * 10) +
+      (numRealizations % 7919)
   );
 
-  const scatterCount = 320;
+  const bitIntegers = constellation.map((pt) => parseInt(pt.bits, 2));
   const noisyScatter: QamNoisySample[] = [];
-  let symErrors = 0;
-  let bitErrors = 0;
+  let symbolErrorCount = 0;
+  let bitErrorCount = 0;
+  const halfGridMinus1 = gridSide - 1;
 
-  for (let k = 0; k < scatterCount; k++) {
-    const tx = constellation[k % constellation.length];
+  for (let k = 0; k < numRealizations; k++) {
+    const txIdx = Math.floor(rng() * orderM);
+    const tx = constellation[txIdx];
     const yI = tx.iCoord + nextGaussian(rng) * noiseSigmaPerDim;
     const yQ = tx.qCoord + nextGaussian(rng) * noiseSigmaPerDim;
 
-    let bestIdx = 0;
-    let bestDistSq = Infinity;
-    for (const c of constellation) {
-      const di = yI - c.iCoord;
-      const dq = yQ - c.qCoord;
-      const d2 = di * di + dq * dq;
-      if (d2 < bestDistSq) {
-        bestDistSq = d2;
-        bestIdx = c.index;
-      }
-    }
-    const isError = bestIdx !== tx.index;
+    // O(1) square grid ML quantization along I and Q independently
+    const rawCol = Math.round((yI * normDivisor + halfGridMinus1) * 0.5);
+    const rawRow = Math.round((halfGridMinus1 - yQ * normDivisor) * 0.5);
+    const detCol = rawCol < 0 ? 0 : rawCol > halfGridMinus1 ? halfGridMinus1 : rawCol;
+    const detRow = rawRow < 0 ? 0 : rawRow > halfGridMinus1 ? halfGridMinus1 : rawRow;
+    const detIdx = detRow * gridSide + detCol;
+
+    const isError = detIdx !== txIdx;
     if (isError) {
-      symErrors++;
-      const detBits = constellation[bestIdx].bits;
-      for (let b = 0; b < m; b++) {
-        if (detBits[b] !== tx.bits[b]) bitErrors++;
-      }
+      symbolErrorCount++;
+      bitErrorCount += popcount(bitIntegers[txIdx] ^ bitIntegers[detIdx]);
     }
 
-    noisyScatter.push({
-      symbolPos: k,
-      idealIndex: tx.index,
-      detectedIndex: bestIdx,
-      isError,
-      iVal: yI,
-      qVal: yQ,
-      txI: tx.iCoord,
-      txQ: tx.qCoord,
-    });
+    if (
+      noisyScatter.length < maxDisplayedScatter &&
+      (k % displayStride === 0 || k === numRealizations - 1)
+    ) {
+      noisyScatter.push({
+        symbolPos: k,
+        idealIndex: txIdx,
+        detectedIndex: detIdx,
+        isError,
+        iVal: yI,
+        qVal: yQ,
+        txI: tx.iCoord,
+        txQ: tx.qCoord,
+      });
+    }
   }
 
-  // Exact square M-QAM SER:
-  // P_sqrtM = 2*(1 - 1/sqrt(M)) * Q(sqrt(3 * E_s / ((M - 1) * N_0)))
-  // P_s = 1 - (1 - P_sqrtM)^2
-  const pOneDim = 2 * (1 - 1 / gridSide) * qFunction(Math.sqrt((3 * snrLinear) / (orderM - 1)));
-  const theoreticalSer = 1 - Math.pow(1 - pOneDim, 2);
-  const theoreticalBerApprox = params.grayCoded ? theoreticalSer / m : theoreticalSer * 0.5;
+  const { ser: theoreticalSer, ber: theoreticalBerApprox } = computeSquareQamTheory(
+    orderM,
+    snrLinear,
+    params.grayCoded
+  );
+  const { ser: qpskRefSer } = computeSquareQamTheory(4, snrLinear, true);
 
-  const pQpskDim = qFunction(Math.sqrt(snrLinear));
-  const qpskRefSer = 1 - Math.pow(1 - pQpskDim, 2);
+  // Build Eb/N0 comparison curves across QPSK, 16-QAM, and 64-QAM
+  const orders: Array<{ ord: QamOrder; key: 'QPSK' | '16-QAM' | '64-QAM'; label: string }> = [
+    { ord: 4, key: 'QPSK', label: 'QPSK (M=4)' },
+    { ord: 16, key: '16-QAM', label: '16-QAM' },
+    { ord: 64, key: '64-QAM', label: '64-QAM' },
+  ];
+
+  const ebN0Curves: QamEbN0Curve[] = orders.map(({ ord, key, label }) => {
+    const ordBits = Math.round(Math.log2(ord));
+    const points: QamEbN0CurvePoint[] = [];
+    for (let ebDb = -8; ebDb <= 26; ebDb += 0.5) {
+      const esLin = ordBits * Math.pow(10, ebDb / 10);
+      const { ser, ber } = computeSquareQamTheory(ord, esLin, params.grayCoded);
+      points.push({ ebN0Db: ebDb, ser, ber });
+    }
+    return {
+      id: `${key}-${params.grayCoded ? 'gray' : 'bin'}`,
+      orderM: ord,
+      label: params.grayCoded ? label : `${label} (Bin)`,
+      isActive: ord === orderM,
+      colorKey: key,
+      points,
+    };
+  });
+
+  // When Binary coding is selected, add dashed Gray reference curve for the active order
+  if (!params.grayCoded) {
+    const refPoints: QamEbN0CurvePoint[] = [];
+    for (let ebDb = -8; ebDb <= 26; ebDb += 0.5) {
+      const esLin = m * Math.pow(10, ebDb / 10);
+      const { ser, ber } = computeSquareQamTheory(orderM, esLin, true);
+      refPoints.push({ ebN0Db: ebDb, ser, ber });
+    }
+    ebN0Curves.push({
+      id: `${orderM}-gray-ref`,
+      orderM,
+      label: `${orderM === 4 ? 'QPSK' : `${orderM}-QAM`} (Gray ref)`,
+      isActive: false,
+      isDashedRef: true,
+      colorKey: 'gray',
+      points: refPoints,
+    });
+  }
 
   return {
     scheme: params.scheme,
@@ -414,11 +533,17 @@ export function runQpskQamSimulation(params: QpskQamParams): QamSimulationResult
     qpskRefDMin,
     paprDb,
     avgEnergy,
+    snrDb: params.snrDb,
+    ebN0Db,
+    numRealizations,
+    displayedScatterCount: noisyScatter.length,
+    symbolErrorCount,
+    bitErrorCount,
     theoreticalSer,
     theoreticalBerApprox,
     qpskRefSer,
-    empiricalSer: symErrors / scatterCount,
-    empiricalBer: bitErrors / (scatterCount * m),
+    empiricalSer: symbolErrorCount / numRealizations,
+    empiricalBer: bitErrorCount / (numRealizations * m),
     decisionAxisCoords,
     constellation,
     qpskRefConstellation,
@@ -429,6 +554,7 @@ export function runQpskQamSimulation(params: QpskQamParams): QamSimulationResult
     passbandWave,
     spectrum,
     noisyScatter,
+    ebN0Curves,
     noiseSigmaPerDim,
   };
 }
