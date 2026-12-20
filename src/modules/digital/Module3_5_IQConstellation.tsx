@@ -31,7 +31,15 @@ import {
   IQPulseShape,
   DEFAULT_IQ_BITSTREAM,
   runIQSimulation,
+  computeSnrErrorCurves,
+  computeTheoreticalErrorRates,
+  ErrorRatePoint,
 } from './iqConstellationEngine';
+import {
+  getMarySymbolColor,
+  getQamSymbolColor,
+  colorWithAlpha,
+} from './constellationPalette';
 
 const DEFAULT_MODULE_35_PARAMS: IQModulationParams = {
   scheme: 'QPSK',
@@ -44,11 +52,58 @@ const DEFAULT_MODULE_35_PARAMS: IQModulationParams = {
   pulseShape: 'rc',
   streamSeed: 1,
   showPassbandEnvelope: true,
+  showMappingLines: true,
   bitSequence: DEFAULT_IQ_BITSTREAM,
 };
 
 type ConversionStage = 1 | 2 | 3 | 4 | 5;
 type IQPlaybackState = 'playing' | 'paused';
+
+function getSymbolColor(
+  scheme: ConstellationScheme,
+  index: number,
+  isDark: boolean
+): string {
+  if (scheme === 'BPSK') return getMarySymbolColor(index, 2, isDark);
+  if (scheme === 'QPSK') return getMarySymbolColor(index, 4, isDark);
+  if (scheme === '8-PSK') return getMarySymbolColor(index, 8, isDark);
+  const row = Math.floor(index / 4);
+  const col = index % 4;
+  return getQamSymbolColor(index, row, col, 16, 4, isDark);
+}
+
+function formatErrorRate(rate: number): string {
+  if (!Number.isFinite(rate) || rate <= 0) return '0';
+  if (rate >= 0.01) return `${(rate * 100).toFixed(2)}%`;
+  if (rate >= 1e-4) return rate.toExponential(2);
+  return rate.toExponential(1);
+}
+
+function interpolateSimulatedRate(
+  points: ErrorRatePoint[],
+  snrDb: number,
+  metric: 'ber' | 'ser'
+): number {
+  if (points.length === 0) return 0;
+  if (snrDb <= points[0].snrDb) return points[0][metric];
+  const last = points[points.length - 1];
+  if (snrDb >= last.snrDb) return last[metric];
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    if (snrDb >= p0.snrDb && snrDb <= p1.snrDb) {
+      const t = (snrDb - p0.snrDb) / (p1.snrDb - p0.snrDb);
+      const v0 = p0[metric];
+      const v1 = p1[metric];
+      if (v0 > 0 && v1 > 0) {
+        return Math.pow(10, Math.log10(v0) * (1 - t) + Math.log10(v1) * t);
+      }
+      return v0 * (1 - t) + v1 * t;
+    }
+  }
+  return last[metric];
+}
 
 function generateRandomBitString(len = 24): string {
   let out = '';
@@ -58,7 +113,7 @@ function generateRandomBitString(len = 24): string {
   return out;
 }
 
-type IQWorkbenchTab = 'constellation_iq' | 'spectra_passband';
+type IQWorkbenchTab = 'constellation_iq' | 'spectra_passband' | 'ber_ser';
 type SpectrumScale = 'db' | 'linear';
 type FocusedPlotId =
   | 'all'
@@ -66,7 +121,9 @@ type FocusedPlotId =
   | 'iq_waves'
   | 'baseband_spec'
   | 'passband_spec'
-  | 'passband_wave';
+  | 'passband_wave'
+  | 'ber_curve'
+  | 'ser_curve';
 
 interface IQCanvasCardProps {
   title: string;
@@ -158,10 +215,26 @@ const IQCanvasCard: React.FC<IQCanvasCardProps> = ({
     ctx.restore();
   }, [isDark, isGridVisible]);
 
+  const prevDepsRef = useRef<unknown[] | null>(null);
+  const prevPaintRef = useRef<typeof paint | null>(null);
+  const prevTitleRef = useRef<string | null>(null);
+
   useEffect(() => {
-    paint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paint, ...deps]);
+    const prevDeps = prevDepsRef.current;
+    const paintChanged = prevPaintRef.current !== paint;
+    const titleChanged = prevTitleRef.current !== title;
+    const depsChanged =
+      !prevDeps ||
+      prevDeps.length !== deps.length ||
+      deps.some((val, i) => !Object.is(val, prevDeps[i]));
+
+    if (paintChanged || titleChanged || depsChanged) {
+      prevPaintRef.current = paint;
+      prevTitleRef.current = title;
+      prevDepsRef.current = deps;
+      paint();
+    }
+  }, [paint, deps, title]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -178,19 +251,19 @@ const IQCanvasCard: React.FC<IQCanvasCardProps> = ({
       } ${fillHeight ? 'h-full min-h-0' : ''}`}
     >
       <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#E6E4DD] min-w-0 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-[11.5px] font-mono font-bold uppercase tracking-wide text-[#1A1917] truncate">
+        <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+          <h2 className="text-[11.5px] font-mono font-bold uppercase tracking-wide text-[#1A1917] whitespace-nowrap shrink-0">
             {title}
           </h2>
           {subtitle && (
-            <span className="text-[10.5px] font-mono text-[#75736E] truncate hidden sm:inline">
+            <span className="text-[10.5px] font-mono text-[#75736E] truncate min-w-0 hidden sm:inline">
               {subtitle}
             </span>
           )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {highlightTag && (
-            <span className="text-[10px] font-mono font-bold text-[#C85A32] whitespace-nowrap">
+            <span className="hidden xl:inline text-[10px] font-mono font-bold text-[#C85A32] whitespace-nowrap">
               {highlightTag}
             </span>
           )}
@@ -475,6 +548,22 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
   };
 
   const sim = useMemo(() => runIQSimulation(params, animTimeSec), [params, animTimeSec]);
+  const errorCurves = useMemo(
+    () => computeSnrErrorCurves(params.scheme, params.streamSeed, params.phaseOffsetDeg, 2000),
+    [params.scheme, params.streamSeed, params.phaseOffsetDeg]
+  );
+  const liveTheoRates = useMemo(
+    () => computeTheoreticalErrorRates(params.scheme, params.awgnEbN0Db),
+    [params.scheme, params.awgnEbN0Db]
+  );
+  const liveSimBerCurve = useMemo(
+    () => interpolateSimulatedRate(errorCurves.simulated, params.awgnEbN0Db, 'ber'),
+    [errorCurves.simulated, params.awgnEbN0Db]
+  );
+  const liveSimSerCurve = useMemo(
+    () => interpolateSimulatedRate(errorCurves.simulated, params.awgnEbN0Db, 'ser'),
+    [errorCurves.simulated, params.awgnEbN0Db]
+  );
 
   const safeGroupIdx = Math.min(activeGroupIdx, Math.max(0, sim.bitGroups.length - 1));
   const activeGroup = sim.bitGroups[safeGroupIdx] ?? sim.bitGroups[0];
@@ -574,22 +663,31 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
   };
 
   const showRollOffControl = params.pulseShape !== 'rect';
+  const showMappingLines = params.showMappingLines !== false;
   const isConstellationView = activeTab === 'constellation_iq';
   const isPassbandView = activeTab === 'spectra_passband';
+  const isBerSerView = activeTab === 'ber_ser';
   const isFsConstellationView =
     focusedPlot === 'constellation' || (focusedPlot === 'all' && activeTab === 'constellation_iq');
   const isFsSpectrumView =
     focusedPlot === 'baseband_spec' ||
     focusedPlot === 'passband_spec' ||
     (focusedPlot === 'all' && activeTab === 'spectra_passband');
+  const isFsBerSerView =
+    focusedPlot === 'ber_curve' ||
+    focusedPlot === 'ser_curve' ||
+    (focusedPlot === 'all' && activeTab === 'ber_ser');
 
-  const fsVisibleSliderCount =
-    3 + (showRollOffControl ? 1 : 0) + (isFsConstellationView ? 1 : 0);
+  const fsVisibleSliderCount = isFsBerSerView
+    ? 2
+    : 3 + (showRollOffControl ? 1 : 0) + (isFsConstellationView ? 1 : 0);
   const fsSliderGridCols =
     fsVisibleSliderCount === 5
       ? 'sm:grid-cols-5'
       : fsVisibleSliderCount === 4
       ? 'sm:grid-cols-4'
+      : fsVisibleSliderCount === 2
+      ? 'sm:grid-cols-2'
       : 'sm:grid-cols-3';
 
   const pulseLabel =
@@ -869,108 +967,112 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
         )}
       </div>
 
-      {/* Pulse Shaping */}
-      <div className="pt-2 border-t border-[#E6E4DD] space-y-1.5">
-        <div className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[#75736E]">
-          Pulse Shaping
-        </div>
-        <div className="grid grid-cols-3 gap-1 bg-[#FAF9F6] p-0.5 rounded-md border border-[#E6E4DD]">
-          {(
-            [
-              { id: 'rc', label: 'RC' },
-              { id: 'rrc', label: 'RRC' },
-              { id: 'rect', label: 'Rect' },
-            ] as Array<{ id: IQPulseShape; label: string }>
-          ).map((shape) => (
-            <button
-              key={shape.id}
-              type="button"
-              onClick={() => setParams((p) => ({ ...p, pulseShape: shape.id }))}
-              className={`py-1 px-1 rounded text-[10.5px] font-mono transition-colors cursor-pointer ${
-                params.pulseShape === shape.id
-                  ? 'bg-white text-[#C85A32] border border-[#E6E4DD] font-bold shadow-2xs'
-                  : 'text-[#585651] hover:text-[#1A1917]'
-              }`}
-            >
-              {shape.label}
-            </button>
-          ))}
-        </div>
+      {/* Pulse Shaping (hidden on BER/SER curves where AWGN theory is pulse-shape invariant) */}
+      {!isBerSerView && (
+        <div className="pt-2 border-t border-[#E6E4DD] space-y-1.5">
+          <div className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-[#75736E]">
+            Pulse Shaping
+          </div>
+          <div className="grid grid-cols-3 gap-1 bg-[#FAF9F6] p-0.5 rounded-md border border-[#E6E4DD]">
+            {(
+              [
+                { id: 'rc', label: 'RC' },
+                { id: 'rrc', label: 'RRC' },
+                { id: 'rect', label: 'Rect' },
+              ] as Array<{ id: IQPulseShape; label: string }>
+            ).map((shape) => (
+              <button
+                key={shape.id}
+                type="button"
+                onClick={() => setParams((p) => ({ ...p, pulseShape: shape.id }))}
+                className={`py-1 px-1 rounded text-[10.5px] font-mono transition-colors cursor-pointer ${
+                  params.pulseShape === shape.id
+                    ? 'bg-white text-[#C85A32] border border-[#E6E4DD] font-bold shadow-2xs'
+                    : 'text-[#585651] hover:text-[#1A1917]'
+                }`}
+              >
+                {shape.label}
+              </button>
+            ))}
+          </div>
 
-        {showRollOffControl && (
+          {showRollOffControl && (
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
+                <label htmlFor="iq-alpha" className="text-[#585651] whitespace-nowrap">
+                  Roll-Off (α)
+                </label>
+                <span className="font-bold text-[#C85A32] tabular-nums whitespace-nowrap shrink-0">
+                  {params.rollOffAlpha.toFixed(2)}
+                </span>
+              </div>
+              <input
+                id="iq-alpha"
+                type="range"
+                min={0.0}
+                max={1.0}
+                step={0.05}
+                value={params.rollOffAlpha}
+                onChange={(e) =>
+                  setParams((p) => ({ ...p, rollOffAlpha: parseFloat(e.target.value) }))
+                }
+                className="w-full accent-[#C85A32] cursor-pointer"
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Carrier & Symbol Clock (hidden on BER/SER curves) */}
+      {!isBerSerView && (
+        <div className="pt-2 border-t border-[#E6E4DD] space-y-1.5">
           <div>
             <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
-              <label htmlFor="iq-alpha" className="text-[#585651] whitespace-nowrap">
-                Roll-Off (α)
+              <label htmlFor="iq-fc" className="text-[#585651] whitespace-nowrap">
+                Carrier Freq (f_c)
               </label>
-              <span className="font-bold text-[#C85A32] tabular-nums whitespace-nowrap shrink-0">
-                {params.rollOffAlpha.toFixed(2)}
+              <span className="font-bold text-[#1A1917] tabular-nums whitespace-nowrap shrink-0">
+                {params.carrierFreqHz} Hz
               </span>
             </div>
             <input
-              id="iq-alpha"
+              id="iq-fc"
               type="range"
-              min={0.0}
-              max={1.0}
-              step={0.05}
-              value={params.rollOffAlpha}
+              min={8}
+              max={48}
+              step={1}
+              value={params.carrierFreqHz}
               onChange={(e) =>
-                setParams((p) => ({ ...p, rollOffAlpha: parseFloat(e.target.value) }))
+                setParams((p) => ({ ...p, carrierFreqHz: parseInt(e.target.value, 10) }))
               }
               className="w-full accent-[#C85A32] cursor-pointer"
             />
           </div>
-        )}
-      </div>
 
-      {/* Carrier & Symbol Clock */}
-      <div className="pt-2 border-t border-[#E6E4DD] space-y-1.5">
-        <div>
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
-            <label htmlFor="iq-fc" className="text-[#585651] whitespace-nowrap">
-              Carrier Freq (f_c)
-            </label>
-            <span className="font-bold text-[#1A1917] tabular-nums whitespace-nowrap shrink-0">
-              {params.carrierFreqHz} Hz
-            </span>
+          <div>
+            <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
+              <label htmlFor="iq-rs" className="text-[#585651] whitespace-nowrap">
+                Symbol Rate (R_s)
+              </label>
+              <span className="font-bold text-[#0284C7] tabular-nums whitespace-nowrap shrink-0">
+                {params.symbolRateHz.toFixed(1)} sym/s
+              </span>
+            </div>
+            <input
+              id="iq-rs"
+              type="range"
+              min={1.0}
+              max={10.0}
+              step={0.5}
+              value={params.symbolRateHz}
+              onChange={(e) =>
+                setParams((p) => ({ ...p, symbolRateHz: parseFloat(e.target.value) }))
+              }
+              className="w-full accent-[#0284C7] cursor-pointer"
+            />
           </div>
-          <input
-            id="iq-fc"
-            type="range"
-            min={8}
-            max={48}
-            step={1}
-            value={params.carrierFreqHz}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, carrierFreqHz: parseInt(e.target.value, 10) }))
-            }
-            className="w-full accent-[#C85A32] cursor-pointer"
-          />
         </div>
-
-        <div>
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
-            <label htmlFor="iq-rs" className="text-[#585651] whitespace-nowrap">
-              Symbol Rate (R_s)
-            </label>
-            <span className="font-bold text-[#0284C7] tabular-nums whitespace-nowrap shrink-0">
-              {params.symbolRateHz.toFixed(1)} sym/s
-            </span>
-          </div>
-          <input
-            id="iq-rs"
-            type="range"
-            min={1.0}
-            max={10.0}
-            step={0.5}
-            value={params.symbolRateHz}
-            onChange={(e) =>
-              setParams((p) => ({ ...p, symbolRateHz: parseFloat(e.target.value) }))
-            }
-            className="w-full accent-[#0284C7] cursor-pointer"
-          />
-        </div>
-      </div>
+      )}
 
       {/* AWGN Channel & Active-Mode Display Options */}
       <div className="pt-2 border-t border-[#E6E4DD] space-y-1.5">
@@ -1006,42 +1108,44 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
           </div>
         </div>
 
+        {(isConstellationView || isBerSerView) && (
+          <div>
+            <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
+              <label htmlFor="iq-phi" className="text-[#585651] whitespace-nowrap">
+                Phase Offset (Δφ)
+              </label>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="font-bold text-[#D97706] tabular-nums whitespace-nowrap">
+                  {params.phaseOffsetDeg > 0 ? `+${params.phaseOffsetDeg}` : params.phaseOffsetDeg}°
+                </span>
+                {params.phaseOffsetDeg !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setParams((p) => ({ ...p, phaseOffsetDeg: 0 }))}
+                    className="text-[10px] font-mono text-[#C85A32] hover:underline cursor-pointer"
+                  >
+                    0°
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              id="iq-phi"
+              type="range"
+              min={-45}
+              max={45}
+              step={1}
+              value={params.phaseOffsetDeg}
+              onChange={(e) =>
+                setParams((p) => ({ ...p, phaseOffsetDeg: parseInt(e.target.value, 10) }))
+              }
+              className="w-full accent-[#D97706] cursor-pointer"
+            />
+          </div>
+        )}
+
         {isConstellationView && (
           <>
-            <div>
-              <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
-                <label htmlFor="iq-phi" className="text-[#585651] whitespace-nowrap">
-                  Phase Offset (Δφ)
-                </label>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-bold text-[#D97706] tabular-nums whitespace-nowrap">
-                    {params.phaseOffsetDeg > 0 ? `+${params.phaseOffsetDeg}` : params.phaseOffsetDeg}°
-                  </span>
-                  {params.phaseOffsetDeg !== 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setParams((p) => ({ ...p, phaseOffsetDeg: 0 }))}
-                      className="text-[10px] font-mono text-[#C85A32] hover:underline cursor-pointer"
-                    >
-                      0°
-                    </button>
-                  )}
-                </div>
-              </div>
-              <input
-                id="iq-phi"
-                type="range"
-                min={-45}
-                max={45}
-                step={1}
-                value={params.phaseOffsetDeg}
-                onChange={(e) =>
-                  setParams((p) => ({ ...p, phaseOffsetDeg: parseInt(e.target.value, 10) }))
-                }
-                className="w-full accent-[#D97706] cursor-pointer"
-              />
-            </div>
-
             <label className="flex items-center justify-between text-[11px] font-mono text-[#585651] cursor-pointer select-none pt-0.5">
               <span>Decision Boundaries</span>
               <input
@@ -1053,7 +1157,44 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
                 className="accent-[#C85A32]"
               />
             </label>
+
+            <label className="flex items-center justify-between text-[11px] font-mono text-[#585651] cursor-pointer select-none">
+              <span>Mapping Lines</span>
+              <input
+                type="checkbox"
+                checked={showMappingLines}
+                onChange={(e) =>
+                  setParams((p) => ({ ...p, showMappingLines: e.target.checked }))
+                }
+                className="accent-[#C85A32]"
+              />
+            </label>
           </>
+        )}
+
+        {isBerSerView && (
+          <div className="pt-1 border-t border-[#E6E4DD] space-y-1.5 text-[10.5px] font-mono">
+            <div className="flex items-center justify-between text-[#585651]">
+              <span>MC Trials / SNR</span>
+              <span className="font-bold text-[#1A1917] tabular-nums">
+                {errorCurves.trialsPerPoint.toLocaleString()} sym
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[#585651]">
+              <span>Noise Scale</span>
+              <span className="font-semibold text-[#1A1917] tabular-nums">
+                10^(-SNR/20)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setParams((p) => ({ ...p, streamSeed: p.streamSeed + 1 }))}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded border border-[#E6E4DD] bg-[#FAF9F6] hover:bg-white text-[10.5px] font-mono font-semibold text-[#C85A32] cursor-pointer transition-colors"
+            >
+              <Shuffle className="w-3 h-3" />
+              <span>Resample Noise Realization</span>
+            </button>
+          </div>
         )}
 
         {isPassbandView && (
@@ -1191,34 +1332,107 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
     ctx.textAlign = 'center';
     ctx.fillText('Q', cx, boxTop - 6);
 
-    // Scatter points clipped cleanly to square plot box
+    // Build distinct accessible per-symbol colors shared across ideal dots & AWGN scatter clouds
+    const symbolColors = sim.constellation.map((pt) =>
+      getSymbolColor(params.scheme, pt.index, isDark)
+    );
+    const activeSymIndex = activeGroup ? activeGroup.point.index : -1;
+    const activeRefPt = activeGroup ? activeGroup.point : null;
+    const activeColor = activeSymIndex >= 0 ? symbolColors[activeSymIndex] : palette.emerald;
+
+    // Scatter points & optional active-symbol mapping tethers clipped cleanly to square plot box
     ctx.save();
     ctx.beginPath();
     ctx.rect(boxLeft, boxTop, boxRight - boxLeft, boxBottom - boxTop);
     ctx.clip();
 
+    // Optional dashed mapping tethers from the active ideal point to its AWGN received samples
+    if (showMappingLines && activeRefPt) {
+      const refPx = toPx(activeRefPt.i, activeRefPt.q);
+      ctx.save();
+      for (const sp of sim.scatterPoints) {
+        if (sp.txIndex !== activeRefPt.index) continue;
+        const pt = toPx(sp.i, sp.q);
+        ctx.strokeStyle = sp.isError
+          ? colorWithAlpha(palette.red, 0.58)
+          : colorWithAlpha(activeColor, 0.34);
+        ctx.lineWidth = sp.isError ? 1.05 : 0.9;
+        ctx.setLineDash(sp.isError ? [3.5, 2.5] : [2.5, 3]);
+        ctx.beginPath();
+        ctx.moveTo(refPx.x, refPx.y);
+        ctx.lineTo(pt.x, pt.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Pass 1: Correctly decoded scatter samples tinted to their transmitted symbol color
     for (const sp of sim.scatterPoints) {
+      if (sp.isError) continue;
       const pt = toPx(sp.i, sp.q);
-      ctx.fillStyle = sp.isError ? palette.red : palette.blue;
-      ctx.globalAlpha = sp.isError ? 0.85 : 0.54;
+      const symColor = symbolColors[sp.txIndex] ?? palette.blue;
+      const isActiveSample = sp.txIndex === activeSymIndex;
+      ctx.fillStyle = colorWithAlpha(symColor, isActiveSample ? 0.72 : 0.44);
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, sp.isError ? 2.6 : 2.1, 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, isActiveSample ? 2.8 : 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.globalAlpha = 1;
+
+    // Pass 2: Misclassified samples on top — preserve origin symbol color core + red outer ring & cross
+    for (const sp of sim.scatterPoints) {
+      if (!sp.isError) continue;
+      const pt = toPx(sp.i, sp.q);
+      const symColor = symbolColors[sp.txIndex] ?? palette.blue;
+
+      // Subtle halo behind outer ring for contrast on dense clouds
+      ctx.strokeStyle = palette.halo;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 4.3, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Transmitted symbol color core so origin cluster remains identifiable
+      ctx.fillStyle = colorWithAlpha(symColor, 0.92);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // High-contrast error outer ring
+      ctx.strokeStyle = palette.red;
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 4.3, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Subtle diagonal cross marker for color-blind accessibility
+      const cr = 5.4;
+      ctx.strokeStyle = colorWithAlpha(palette.red, 0.92);
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(pt.x - cr * 0.65, pt.y - cr * 0.65);
+      ctx.lineTo(pt.x - cr * 0.25, pt.y - cr * 0.25);
+      ctx.moveTo(pt.x + cr * 0.65, pt.y - cr * 0.65);
+      ctx.lineTo(pt.x + cr * 0.25, pt.y - cr * 0.25);
+      ctx.moveTo(pt.x - cr * 0.65, pt.y + cr * 0.65);
+      ctx.lineTo(pt.x - cr * 0.25, pt.y + cr * 0.25);
+      ctx.moveTo(pt.x + cr * 0.65, pt.y + cr * 0.65);
+      ctx.lineTo(pt.x + cr * 0.25, pt.y + cr * 0.25);
+      ctx.stroke();
+    }
     ctx.restore();
 
-    // Ideal reference constellation dots + active bit-group highlight ring
+    // Ideal reference constellation dots + active symbol phasor vector & highlight ring
     for (const refPt of sim.constellation) {
       const p = toPx(refPt.i, refPt.q);
-      const isActiveSymbol = activeGroup && refPt.index === activeGroup.point.index;
+      const symColor = symbolColors[refPt.index] ?? palette.terracotta;
+      const isActiveSymbol = refPt.index === activeSymIndex;
 
       if (isActiveSymbol) {
-        if (conversionStage === 2) {
+        if (showMappingLines || conversionStage === 2) {
           ctx.save();
-          ctx.strokeStyle = palette.emerald;
-          ctx.lineWidth = 1.6;
-          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = symColor;
+          ctx.lineWidth = conversionStage === 2 ? 1.85 : 1.5;
+          ctx.setLineDash([4.5, 3]);
           ctx.beginPath();
           ctx.moveTo(cx, cy);
           ctx.lineTo(p.x, p.y);
@@ -1226,39 +1440,52 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
           ctx.setLineDash([]);
 
           const vecLen = Math.hypot(p.x - cx, p.y - cy);
-          if (vecLen > 12) {
+          if (vecLen > 14) {
             const ang = Math.atan2(p.y - cy, p.x - cx);
-            const tipX = p.x - Math.cos(ang) * 9;
-            const tipY = p.y - Math.sin(ang) * 9;
-            ctx.fillStyle = palette.emerald;
+            const tipX = p.x - Math.cos(ang) * 10;
+            const tipY = p.y - Math.sin(ang) * 10;
+            ctx.fillStyle = symColor;
             ctx.beginPath();
             ctx.moveTo(tipX, tipY);
-            ctx.lineTo(tipX - 6 * Math.cos(ang - 0.45), tipY - 6 * Math.sin(ang - 0.45));
-            ctx.lineTo(tipX - 6 * Math.cos(ang + 0.45), tipY - 6 * Math.sin(ang + 0.45));
+            ctx.lineTo(tipX - 6.5 * Math.cos(ang - 0.45), tipY - 6.5 * Math.sin(ang - 0.45));
+            ctx.lineTo(tipX - 6.5 * Math.cos(ang + 0.45), tipY - 6.5 * Math.sin(ang + 0.45));
             ctx.closePath();
             ctx.fill();
           }
           ctx.restore();
         }
 
+        // Crisp double outer highlight ring for active ideal symbol
         ctx.save();
-        ctx.strokeStyle = palette.emerald;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = palette.halo;
+        ctx.lineWidth = 3.2;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 8.2, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 9.0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = symColor;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 9.0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
+      // Halo backdrop so ideal point pops cleanly above its matching scatter cloud
       ctx.fillStyle = palette.halo;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 5.2, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, isActiveSymbol ? 6.4 : 5.6, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = isActiveSymbol ? palette.emerald : palette.terracotta;
+      ctx.fillStyle = symColor;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, isActiveSymbol ? 4.2 : 3.6, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, isActiveSymbol ? 4.8 : 4.0, 0, Math.PI * 2);
       ctx.fill();
+
+      // Subtle high-contrast outline for sharp symbol definition
+      ctx.strokeStyle = isDark ? 'rgba(243,241,234,0.65)' : 'rgba(26,25,23,0.45)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
     }
 
     // Draw bit labels last with clean outward offsets & canvas-matched text halo
@@ -1273,6 +1500,8 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
 
     for (const refPt of sim.constellation) {
       const p = toPx(refPt.i, refPt.q);
+      const symColor = symbolColors[refPt.index] ?? palette.ink;
+      const isActiveSymbol = refPt.index === activeSymIndex;
       let dx = 0;
       let dy = -12;
       let align: CanvasTextAlign = 'center';
@@ -1285,20 +1514,16 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
         dy = refPt.q >= 0 ? -13 : 19;
       } else if (params.scheme === '8-PSK') {
         if (Math.abs(refPt.q) < 0.2) {
-          // On horizontal I-axis: offset clear of axis & horizontal dot
           dx = refPt.i >= 0 ? 18 : -18;
           dy = -12;
         } else if (Math.abs(refPt.i) < 0.2) {
-          // On vertical Q-axis: offset slightly right so it clears the Q-axis line
           dx = 16;
           dy = refPt.q >= 0 ? -13 : 17;
         } else {
-          // Diagonal points: push radially outward
           dx = Math.sign(refPt.i) * 17;
           dy = refPt.q >= 0 ? -13 : 19;
         }
       } else {
-        // 16-QAM: push outer ring outward into clear margin; keep inner ring centered in cell
         const isOuterI = Math.abs(refPt.i) > 0.6;
         const isOuterQ = Math.abs(refPt.q) > 0.6;
 
@@ -1306,12 +1531,10 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
           dx = isOuterI ? Math.sign(refPt.i) * 10 : 0;
           dy = refPt.q > 0 ? -13 : 19;
         } else if (isOuterI) {
-          // Outer left/right middle rows: place cleanly in outer side margins away from grid
           dx = refPt.i > 0 ? 11 : -11;
           align = refPt.i > 0 ? 'left' : 'right';
           dy = 3;
         } else {
-          // 4 inner points (±0.316, ±0.316): stay inside cell, clear of axes and ±0.632 boundaries
           dx = 0;
           dy = refPt.q > 0 ? -11 : 17;
         }
@@ -1324,6 +1547,18 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
       ctx.strokeText(refPt.bits, lx, ly);
       ctx.fillStyle = palette.ink;
       ctx.fillText(refPt.bits, lx, ly);
+
+      // Matching subtle color underline beneath each bit label (extra crisp for active symbol)
+      const labelW = ctx.measureText(refPt.bits).width;
+      const ulStart =
+        align === 'center' ? lx - labelW / 2 : align === 'right' ? lx - labelW : lx;
+      ctx.strokeStyle = symColor;
+      ctx.lineWidth = isActiveSymbol ? 2.2 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ulStart, ly + 2.5);
+      ctx.lineTo(ulStart + labelW, ly + 2.5);
+      ctx.stroke();
+      ctx.lineWidth = 3.5;
     }
   };
 
@@ -1729,6 +1964,280 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
   };
 
   // --------------------------------------------------------------------------
+  // Canvas 6 & 7: Semi-Log BER vs. SNR & SER vs. SNR Performance Curves
+  // --------------------------------------------------------------------------
+  const renderErrorRateCanvas = (
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    palette: CanvasThemePalette,
+    isDark: boolean,
+    metric: 'ber' | 'ser'
+  ) => {
+    const padL = 50;
+    const padR = 16;
+    const padT = 22;
+    const padB = 34;
+    const plotW = Math.max(90, w - padL - padR);
+    const plotH = Math.max(80, h - padT - padB);
+    const minSnr = -4;
+    const maxSnr = 30;
+    const minExp = -5; // 10^-5
+    const maxExp = 0;  // 10^0 = 1
+
+    const xOf = (snr: number) => padL + ((snr - minSnr) / (maxSnr - minSnr)) * plotW;
+    const yOfRate = (rate: number) => {
+      const clamped = Math.max(Math.pow(10, minExp), Math.min(1, rate));
+      const logVal = Math.log10(clamped);
+      return padT + ((maxExp - logVal) / (maxExp - minExp)) * plotH;
+    };
+
+    const theoColor = metric === 'ber' ? palette.blue : palette.terracotta;
+    const simColor = metric === 'ber' ? palette.terracotta : palette.emerald;
+    const markerSnr = Math.max(minSnr, Math.min(maxSnr, params.awgnEbN0Db));
+    const cursorColor = markerSnr < 7 ? palette.red : palette.emerald;
+
+    // Decade horizontal grid lines & minor sub-decade lines
+    const superDigits = ['⁰', '¹', '²', '³', '⁴', '⁵'];
+    ctx.lineWidth = 1;
+    for (let exp = minExp; exp <= maxExp; exp++) {
+      const y = yOfRate(Math.pow(10, exp));
+      ctx.strokeStyle = exp === maxExp || exp === minExp ? palette.axisMuted : palette.gridMajor;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(w - padR, y);
+      ctx.stroke();
+
+      // Minor log ticks (2x, 5x) within each decade
+      if (exp < maxExp) {
+        ctx.strokeStyle = palette.gridMinor;
+        for (const mult of [2, 5]) {
+          const ym = yOfRate(mult * Math.pow(10, exp));
+          ctx.beginPath();
+          ctx.moveTo(padL, ym);
+          ctx.lineTo(w - padR, ym);
+          ctx.stroke();
+        }
+      }
+
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      const label = exp === 0 ? '10⁰' : `10⁻${superDigits[-exp]}`;
+      ctx.fillText(label, padL - 6, y + 3);
+    }
+
+    // Vertical SNR gridlines & ticks
+    for (let snr = -4; snr <= 30; snr += 4) {
+      const x = xOf(snr);
+      ctx.strokeStyle = snr === 0 ? palette.axisMuted : palette.gridMinor;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+
+      ctx.fillStyle = palette.inkMuted;
+      ctx.font = '9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${snr}`, x, padT + plotH + 14);
+    }
+    // Endpoint label 30 dB
+    ctx.fillStyle = palette.inkMuted;
+    ctx.font = '9.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('30', xOf(30), padT + plotH + 14);
+
+    // Axis frame
+    ctx.strokeStyle = palette.axis;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(padL, padT);
+    ctx.lineTo(padL, padT + plotH);
+    ctx.lineTo(w - padR, padT + plotH);
+    ctx.stroke();
+
+    // Axis titles
+    ctx.fillStyle = palette.inkSecondary;
+    ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Channel SNR (dB)', padL + plotW / 2, h - 5);
+
+    ctx.save();
+    ctx.translate(12, padT + plotH / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = 'center';
+    ctx.fillText(metric === 'ber' ? 'BER (log₁₀)' : 'SER (log₁₀)', 0, 0);
+    ctx.restore();
+
+    // Live vertical SNR crosshair line
+    const cursorX = xOf(markerSnr);
+    ctx.save();
+    ctx.strokeStyle = colorWithAlpha(cursorColor, 0.55);
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cursorX, padT);
+    ctx.lineTo(cursorX, padT + plotH);
+    ctx.stroke();
+    ctx.restore();
+
+    // Clip curves to plot box
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, plotW, plotH);
+    ctx.clip();
+
+    // 1. Theoretical Curve (solid smooth line)
+    const minPlotRate = Math.pow(10, minExp);
+    ctx.strokeStyle = theoColor;
+    ctx.lineWidth = 2.25;
+    ctx.beginPath();
+    let theoStarted = false;
+    for (const pt of errorCurves.theoretical) {
+      const val = pt[metric];
+      if (val < minPlotRate * 0.65) {
+        if (theoStarted) {
+          // Extend smoothly to bottom edge before breaking
+          ctx.lineTo(xOf(pt.snrDb), padT + plotH);
+          theoStarted = false;
+        }
+        continue;
+      }
+      const x = xOf(pt.snrDb);
+      const y = yOfRate(val);
+      if (!theoStarted) {
+        ctx.moveTo(x, y);
+        theoStarted = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+
+    // 2. Simulated Curve (dashed polyline + circle markers for non-zero points)
+    const simPointsVisible = errorCurves.simulated.filter((pt) => pt[metric] >= minPlotRate);
+    if (simPointsVisible.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = simColor;
+      ctx.lineWidth = 1.75;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      simPointsVisible.forEach((pt, idx) => {
+        const x = xOf(pt.snrDb);
+        const y = yOfRate(pt[metric]);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      for (const pt of simPointsVisible) {
+        const x = xOf(pt.snrDb);
+        const y = yOfRate(pt[metric]);
+        ctx.fillStyle = palette.halo;
+        ctx.beginPath();
+        ctx.arc(x, y, 4.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = simColor;
+        ctx.beginPath();
+        ctx.arc(x, y, 2.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 3. Live Theoretical Marker (diamond) at current Channel SNR
+    const theoLiveVal = liveTheoRates[metric];
+    if (theoLiveVal >= minPlotRate) {
+      const ty = yOfRate(theoLiveVal);
+      const r = 5.2;
+      ctx.fillStyle = palette.halo;
+      ctx.beginPath();
+      ctx.moveTo(cursorX, ty - r - 1.4);
+      ctx.lineTo(cursorX + r + 1.4, ty);
+      ctx.lineTo(cursorX, ty + r + 1.4);
+      ctx.lineTo(cursorX - r - 1.4, ty);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = theoColor;
+      ctx.beginPath();
+      ctx.moveTo(cursorX, ty - r);
+      ctx.lineTo(cursorX + r, ty);
+      ctx.lineTo(cursorX, ty + r);
+      ctx.lineTo(cursorX - r, ty);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Bottom-axis indicator when theoretical rate drops below 10^-5
+      const by = padT + plotH;
+      ctx.fillStyle = theoColor;
+      ctx.beginPath();
+      ctx.moveTo(cursorX, by);
+      ctx.lineTo(cursorX - 4.5, by - 7);
+      ctx.lineTo(cursorX + 4.5, by - 7);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 4. Live Simulated Marker (ringed dot) synced to current Channel SNR
+    const simLiveVal = metric === 'ber' ? liveSimBerCurve : liveSimSerCurve;
+    if (simLiveVal >= minPlotRate) {
+      const sy = yOfRate(simLiveVal);
+      ctx.strokeStyle = palette.halo;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(cursorX, sy, 5.8, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = simColor;
+      ctx.beginPath();
+      ctx.arc(cursorX, sy, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = isDark ? '#F3F1EA' : '#1A1917';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    } else {
+      // Clean bottom-axis arrow indicating 0 simulated errors (<10^-5) at high SNR
+      const by = padT + plotH - 1;
+      ctx.fillStyle = simColor;
+      ctx.beginPath();
+      ctx.moveTo(cursorX + (theoLiveVal < minPlotRate ? 10 : 0), by);
+      ctx.lineTo(cursorX + (theoLiveVal < minPlotRate ? 5.5 : -4.5), by - 6.5);
+      ctx.lineTo(cursorX + (theoLiveVal < minPlotRate ? 14.5 : 4.5), by - 6.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Subtle inline top header annotation (clean, zero watermark)
+    ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = cursorColor;
+    ctx.fillText(`SNR = ${markerSnr.toFixed(1)} dB`, padL + 6, padT - 7);
+
+    if (params.phaseOffsetDeg !== 0) {
+      ctx.fillStyle = palette.amber;
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.fillText(
+        `Δφ = ${params.phaseOffsetDeg > 0 ? `+${params.phaseOffsetDeg}` : params.phaseOffsetDeg}° (sim)`,
+        padL + 92,
+        padT - 7
+      );
+    }
+
+    // Crisp right-aligned live numeric summary above plot frame
+    ctx.textAlign = 'right';
+    ctx.font = '9.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = palette.inkSecondary;
+    ctx.fillText(
+      `Theo ${formatErrorRate(theoLiveVal)} · Sim ${formatErrorRate(simLiveVal)}`,
+      w - padR,
+      padT - 7
+    );
+  };
+
+  // --------------------------------------------------------------------------
   // Compact KPI Cards
   // --------------------------------------------------------------------------
   const renderChainAndKpis = () => (
@@ -1787,23 +2296,43 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
 
       <div className="bg-white border border-[#E6E4DD] rounded-lg px-2 py-1 min-w-0">
         <div className="text-[9px] font-mono uppercase tracking-wider text-[#75736E] truncate">
-          SER / EVM
+          {isBerSerView ? 'BER / SER (Live)' : 'SER / EVM'}
         </div>
         <div className="flex items-baseline gap-x-1 font-mono tabular-nums whitespace-nowrap">
-          <span
-            className={`text-[12px] font-bold ${
-              sim.empiricalSerPct > 2 ? 'text-[#D97706]' : 'text-[#0284C7]'
-            }`}
-          >
-            {sim.empiricalSerPct.toFixed(1)}% SER
-          </span>
-          <span className="text-[#A8A69E]" aria-hidden="true">·</span>
-          <span className="text-[12px] font-bold text-[#1A1917]">
-            {sim.empiricalEvmPct.toFixed(1)}% EVM
-          </span>
+          {isBerSerView ? (
+            <>
+              <span
+                className={`text-[12px] font-bold ${
+                  liveSimBerCurve > 0.01 ? 'text-[#D97706]' : 'text-[#2563EB]'
+                }`}
+              >
+                {formatErrorRate(liveSimBerCurve)} BER
+              </span>
+              <span className="text-[#A8A69E]" aria-hidden="true">·</span>
+              <span className="text-[12px] font-bold text-[#1A1917]">
+                {formatErrorRate(liveSimSerCurve)} SER
+              </span>
+            </>
+          ) : (
+            <>
+              <span
+                className={`text-[12px] font-bold ${
+                  sim.empiricalSerPct > 2 ? 'text-[#D97706]' : 'text-[#0284C7]'
+                }`}
+              >
+                {sim.empiricalSerPct.toFixed(1)}% SER
+              </span>
+              <span className="text-[#A8A69E]" aria-hidden="true">·</span>
+              <span className="text-[12px] font-bold text-[#1A1917]">
+                {sim.empiricalEvmPct.toFixed(1)}% EVM
+              </span>
+            </>
+          )}
         </div>
         <div className="text-[9.5px] font-mono text-[#75736E] tabular-nums whitespace-nowrap truncate">
-          Theo EVM {sim.theoreticalEvmPct.toFixed(1)}%
+          {isBerSerView
+            ? `Theo ${formatErrorRate(liveTheoRates.ber)} · ${formatErrorRate(liveTheoRates.ser)}`
+            : `Theo EVM ${sim.theoreticalEvmPct.toFixed(1)}%`}
         </div>
       </div>
     </div>
@@ -1812,11 +2341,42 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
   // Shared plot legends (concise & watermark-free)
   const constellationLegend = (
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-      <span className="text-[#C85A32] font-semibold">● Reference</span>
-      <span className="text-[#059669] font-semibold">◎ Active Group</span>
-      <span className="text-[#0284C7] font-semibold">● Decoded OK</span>
-      <span className="text-[#DC2626] font-semibold">● Error</span>
+      <span className="inline-flex items-center gap-1 text-[#1A1917] font-semibold">
+        <span className="inline-flex -space-x-0.5" aria-hidden="true">
+          <span className="w-2 h-2 rounded-full bg-[#C85A32]" />
+          <span className="w-2 h-2 rounded-full bg-[#2563EB]" />
+          <span className="w-2 h-2 rounded-full bg-[#059669]" />
+        </span>
+        <span>Symbol Colors</span>
+      </span>
+      <span className="text-[#059669] font-semibold">◎ Active</span>
+      <span className="text-[#DC2626] font-semibold">⊗ Error</span>
       <span className="text-[#585651]">- - Boundaries</span>
+      {showMappingLines && <span className="text-[#585651]">┄ Map Lines</span>}
+    </div>
+  );
+
+  const berCurveLegend = (
+    <div className="flex flex-wrap items-center justify-between w-full gap-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-[#2563EB] font-semibold">— Theoretical BER</span>
+        <span className="text-[#C85A32] font-semibold">●- Simulated (AWGN)</span>
+      </div>
+      <span className="tabular-nums text-[#585651]">
+        {params.scheme} · {errorCurves.trialsPerPoint.toLocaleString()} sym/pt
+      </span>
+    </div>
+  );
+
+  const serCurveLegend = (
+    <div className="flex flex-wrap items-center justify-between w-full gap-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-[#C85A32] font-semibold">— Theoretical SER</span>
+        <span className="text-[#059669] font-semibold">●- Simulated (AWGN)</span>
+      </div>
+      <span className="tabular-nums text-[#585651]">
+        {params.scheme} · 10^(-SNR/20)
+      </span>
     </div>
   );
 
@@ -1896,6 +2456,19 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
             >
               Spectra &amp; Passband
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'ber_ser'}
+              onClick={() => setActiveTab('ber_ser')}
+              className={`px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'ber_ser'
+                  ? 'bg-white text-[#C85A32] shadow-2xs border border-[#E6E4DD]'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+            >
+              BER / SER Curves
+            </button>
           </div>
 
           <button
@@ -1961,6 +2534,7 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
                 sim,
                 params.scheme,
                 params.showDecisionBoundaries,
+                showMappingLines,
                 params.phaseOffsetDeg,
                 isControlsCollapsed,
                 safeGroupIdx,
@@ -1999,6 +2573,58 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
               footerLegend={iqWavesLegend}
             />
           </div>
+        </div>
+      ) : activeTab === 'ber_ser' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+          <IQCanvasCard
+            title="BER vs. SNR (dB)"
+            subtitle="Bit Error Rate"
+            heightClass={
+              isControlsCollapsed
+                ? 'h-[350px] sm:h-[400px]'
+                : 'h-[296px] sm:h-[330px]'
+            }
+            ariaLabel="Bit Error Rate versus Channel SNR semi-log plot comparing theoretical and simulated AWGN curves"
+            deps={[
+              errorCurves,
+              params.awgnEbN0Db,
+              params.phaseOffsetDeg,
+              liveTheoRates,
+              liveSimBerCurve,
+              isControlsCollapsed,
+            ]}
+            isGridVisible={isGridVisible}
+            onExpandPlot={() => handleOpenPlotFullscreen('ber_curve')}
+            onRenderCanvas={(ctx, w, h, palette, isDark) =>
+              renderErrorRateCanvas(ctx, w, h, palette, isDark, 'ber')
+            }
+            footerLegend={berCurveLegend}
+          />
+
+          <IQCanvasCard
+            title="SER vs. SNR (dB)"
+            subtitle="Symbol Error Rate"
+            heightClass={
+              isControlsCollapsed
+                ? 'h-[350px] sm:h-[400px]'
+                : 'h-[296px] sm:h-[330px]'
+            }
+            ariaLabel="Symbol Error Rate versus Channel SNR semi-log plot comparing theoretical and simulated AWGN curves"
+            deps={[
+              errorCurves,
+              params.awgnEbN0Db,
+              params.phaseOffsetDeg,
+              liveTheoRates,
+              liveSimSerCurve,
+              isControlsCollapsed,
+            ]}
+            isGridVisible={isGridVisible}
+            onExpandPlot={() => handleOpenPlotFullscreen('ser_curve')}
+            onRenderCanvas={(ctx, w, h, palette, isDark) =>
+              renderErrorRateCanvas(ctx, w, h, palette, isDark, 'ser')
+            }
+            footerLegend={serCurveLegend}
+          />
         </div>
       ) : (
         <div className="space-y-2">
@@ -2179,27 +2805,32 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
-                {(['rc', 'rrc', 'rect'] as IQPulseShape[]).map((shape) => (
-                  <button
-                    key={shape}
-                    type="button"
-                    onClick={() => setParams((p) => ({ ...p, pulseShape: shape }))}
-                    className={`px-2 py-0.5 rounded border cursor-pointer uppercase whitespace-nowrap ${
-                      params.pulseShape === shape
-                        ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
-                        : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
-                    }`}
-                  >
-                    {shape}
-                  </button>
-                ))}
+                {!isFsBerSerView &&
+                  (['rc', 'rrc', 'rect'] as IQPulseShape[]).map((shape) => (
+                    <button
+                      key={shape}
+                      type="button"
+                      onClick={() => setParams((p) => ({ ...p, pulseShape: shape }))}
+                      className={`px-2 py-0.5 rounded border cursor-pointer uppercase whitespace-nowrap ${
+                        params.pulseShape === shape
+                          ? 'bg-[#1A1917] text-white border-[#1A1917] font-bold'
+                          : 'bg-[#FAF9F6] border-[#E6E4DD] text-[#585651]'
+                      }`}
+                    >
+                      {shape}
+                    </button>
+                  ))}
                 <button
                   type="button"
-                  onClick={handleRandomizeBits}
+                  onClick={
+                    isFsBerSerView
+                      ? () => setParams((p) => ({ ...p, streamSeed: p.streamSeed + 1 }))
+                      : handleRandomizeBits
+                  }
                   className="px-2 py-0.5 rounded border border-[#E6E4DD] bg-[#FAF9F6] text-[#C85A32] hover:bg-white font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Shuffle className="w-3 h-3" />
-                  <span>New Bits</span>
+                  <span>{isFsBerSerView ? 'Resample' : 'New Bits'}</span>
                 </button>
                 <button
                   type="button"
@@ -2222,7 +2853,7 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
             </div>
 
             <div className={`grid grid-cols-2 ${fsSliderGridCols} gap-2.5 text-[11px] font-mono`}>
-              {showRollOffControl && (
+              {!isFsBerSerView && showRollOffControl && (
                 <div>
                   <div className="flex justify-between mb-0.5">
                     <span className="text-[#585651]">Roll-Off (α)</span>
@@ -2245,26 +2876,28 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
                 </div>
               )}
 
-              <div>
-                <div className="flex justify-between mb-0.5">
-                  <span className="text-[#585651]">Carrier (f_c)</span>
-                  <span className="font-bold text-[#1A1917] tabular-nums">
-                    {params.carrierFreqHz} Hz
-                  </span>
+              {!isFsBerSerView && (
+                <div>
+                  <div className="flex justify-between mb-0.5">
+                    <span className="text-[#585651]">Carrier (f_c)</span>
+                    <span className="font-bold text-[#1A1917] tabular-nums">
+                      {params.carrierFreqHz} Hz
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={8}
+                    max={48}
+                    step={1}
+                    value={params.carrierFreqHz}
+                    onChange={(e) =>
+                      setParams((p) => ({ ...p, carrierFreqHz: parseInt(e.target.value, 10) }))
+                    }
+                    aria-label="Carrier Frequency"
+                    className="w-full accent-[#C85A32] cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={8}
-                  max={48}
-                  step={1}
-                  value={params.carrierFreqHz}
-                  onChange={(e) =>
-                    setParams((p) => ({ ...p, carrierFreqHz: parseInt(e.target.value, 10) }))
-                  }
-                  aria-label="Carrier Frequency"
-                  className="w-full accent-[#C85A32] cursor-pointer"
-                />
-              </div>
+              )}
 
               <div>
                 <div className="flex justify-between mb-0.5">
@@ -2292,28 +2925,30 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
                 />
               </div>
 
-              <div>
-                <div className="flex justify-between mb-0.5">
-                  <span className="text-[#585651]">Sym Rate</span>
-                  <span className="font-bold text-[#0284C7] tabular-nums">
-                    {params.symbolRateHz.toFixed(1)}/s
-                  </span>
+              {!isFsBerSerView && (
+                <div>
+                  <div className="flex justify-between mb-0.5">
+                    <span className="text-[#585651]">Sym Rate</span>
+                    <span className="font-bold text-[#0284C7] tabular-nums">
+                      {params.symbolRateHz.toFixed(1)}/s
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={10}
+                    step={0.5}
+                    value={params.symbolRateHz}
+                    onChange={(e) =>
+                      setParams((p) => ({ ...p, symbolRateHz: parseFloat(e.target.value) }))
+                    }
+                    aria-label="Symbol Rate"
+                    className="w-full accent-[#0284C7] cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  step={0.5}
-                  value={params.symbolRateHz}
-                  onChange={(e) =>
-                    setParams((p) => ({ ...p, symbolRateHz: parseFloat(e.target.value) }))
-                  }
-                  aria-label="Symbol Rate"
-                  className="w-full accent-[#0284C7] cursor-pointer"
-                />
-              </div>
+              )}
 
-              {isFsConstellationView && (
+              {(isFsConstellationView || isFsBerSerView) && (
                 <div>
                   <div className="flex justify-between mb-0.5">
                     <span className="text-[#585651]">Phase (Δφ)</span>
@@ -2380,6 +3015,20 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
             >
               Spectra &amp; Passband
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedPlot('all');
+                setActiveTab('ber_ser');
+              }}
+              className={`px-2.5 py-1 rounded text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                focusedPlot === 'all' && activeTab === 'ber_ser'
+                  ? 'bg-[#C85A32] text-white'
+                  : 'text-[#585651] hover:text-[#1A1917]'
+              }`}
+            >
+              BER / SER Curves
+            </button>
           </div>
 
           <button
@@ -2429,9 +3078,20 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
           </span>
           <span className="text-[#D4D1C8]" aria-hidden="true">·</span>
           <span>
+            <span className="text-[#75736E]">BER </span>
+            <strong className="text-[#2563EB]">
+              {isFsBerSerView
+                ? formatErrorRate(liveSimBerCurve)
+                : `${sim.empiricalBerPct.toFixed(1)}%`}
+            </strong>
+          </span>
+          <span className="text-[#D4D1C8]" aria-hidden="true">·</span>
+          <span>
             <span className="text-[#75736E]">SER </span>
             <strong className={sim.empiricalSerPct > 2 ? 'text-[#D97706]' : 'text-[#1A1917]'}>
-              {sim.empiricalSerPct.toFixed(1)}%
+              {isFsBerSerView
+                ? formatErrorRate(liveSimSerCurve)
+                : `${sim.empiricalSerPct.toFixed(1)}%`}
             </strong>
           </span>
           <span className="text-[#D4D1C8]" aria-hidden="true">·</span>
@@ -2463,7 +3123,7 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
             rightMeta={params.phaseOffsetDeg !== 0 ? `Δφ=${params.phaseOffsetDeg}°` : undefined}
             fillHeight={true}
             ariaLabel="Fullscreen 2D I/Q Constellation scatter diagram"
-            deps={[sim, params.scheme, params.showDecisionBoundaries, params.phaseOffsetDeg, isFsControlsOpen, isControlsCollapsed, safeGroupIdx, conversionStage]}
+            deps={[sim, params.scheme, params.showDecisionBoundaries, showMappingLines, params.phaseOffsetDeg, isFsControlsOpen, isControlsCollapsed, safeGroupIdx, conversionStage]}
             isGridVisible={isGridVisible}
             onRenderCanvas={renderConstellationCanvas}
             footerLegend={constellationLegend}
@@ -2512,6 +3172,32 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
             onRenderCanvas={renderPassbandWaveformCanvas}
             footerLegend={passbandWaveLegend}
           />
+        ) : focusedPlot === 'ber_curve' ? (
+          <IQCanvasCard
+            title="BER vs. SNR (dB)"
+            subtitle="Bit Error Rate"
+            fillHeight={true}
+            ariaLabel="Fullscreen BER versus SNR semi-log plot"
+            deps={[errorCurves, params.awgnEbN0Db, params.phaseOffsetDeg, liveTheoRates, liveSimBerCurve, isFsControlsOpen, isControlsCollapsed]}
+            isGridVisible={isGridVisible}
+            onRenderCanvas={(ctx, w, h, palette, isDark) =>
+              renderErrorRateCanvas(ctx, w, h, palette, isDark, 'ber')
+            }
+            footerLegend={berCurveLegend}
+          />
+        ) : focusedPlot === 'ser_curve' ? (
+          <IQCanvasCard
+            title="SER vs. SNR (dB)"
+            subtitle="Symbol Error Rate"
+            fillHeight={true}
+            ariaLabel="Fullscreen SER versus SNR semi-log plot"
+            deps={[errorCurves, params.awgnEbN0Db, params.phaseOffsetDeg, liveTheoRates, liveSimSerCurve, isFsControlsOpen, isControlsCollapsed]}
+            isGridVisible={isGridVisible}
+            onRenderCanvas={(ctx, w, h, palette, isDark) =>
+              renderErrorRateCanvas(ctx, w, h, palette, isDark, 'ser')
+            }
+            footerLegend={serCurveLegend}
+          />
         ) : activeTab === 'constellation_iq' ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 flex-1 min-h-0">
             <div className="lg:col-span-5 min-w-0 min-h-0 h-full">
@@ -2520,7 +3206,7 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
                 rightMeta={params.phaseOffsetDeg !== 0 ? `Δφ=${params.phaseOffsetDeg}°` : undefined}
                 fillHeight={true}
                 ariaLabel="Fullscreen 2D I/Q Constellation scatter diagram"
-                deps={[sim, params.scheme, params.showDecisionBoundaries, params.phaseOffsetDeg, isFsControlsOpen, isControlsCollapsed, safeGroupIdx, conversionStage]}
+                deps={[sim, params.scheme, params.showDecisionBoundaries, showMappingLines, params.phaseOffsetDeg, isFsControlsOpen, isControlsCollapsed, safeGroupIdx, conversionStage]}
                 isGridVisible={isGridVisible}
                 onExpandPlot={() => setFocusedPlot('constellation')}
                 onRenderCanvas={renderConstellationCanvas}
@@ -2538,6 +3224,39 @@ export const Module3_5_IQConstellation: React.FC<DigitalLabProps> = ({
                 onExpandPlot={() => setFocusedPlot('iq_waves')}
                 onRenderCanvas={renderIQWaveformsCanvas}
                 footerLegend={iqWavesLegend}
+              />
+            </div>
+          </div>
+        ) : activeTab === 'ber_ser' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 flex-1 min-h-0">
+            <div className="min-w-0 min-h-0 h-full">
+              <IQCanvasCard
+                title="BER vs. SNR (dB)"
+                subtitle="Bit Error Rate"
+                fillHeight={true}
+                ariaLabel="Fullscreen BER versus SNR semi-log plot"
+                deps={[errorCurves, params.awgnEbN0Db, params.phaseOffsetDeg, liveTheoRates, liveSimBerCurve, isFsControlsOpen, isControlsCollapsed]}
+                isGridVisible={isGridVisible}
+                onExpandPlot={() => setFocusedPlot('ber_curve')}
+                onRenderCanvas={(ctx, w, h, palette, isDark) =>
+                  renderErrorRateCanvas(ctx, w, h, palette, isDark, 'ber')
+                }
+                footerLegend={berCurveLegend}
+              />
+            </div>
+            <div className="min-w-0 min-h-0 h-full">
+              <IQCanvasCard
+                title="SER vs. SNR (dB)"
+                subtitle="Symbol Error Rate"
+                fillHeight={true}
+                ariaLabel="Fullscreen SER versus SNR semi-log plot"
+                deps={[errorCurves, params.awgnEbN0Db, params.phaseOffsetDeg, liveTheoRates, liveSimSerCurve, isFsControlsOpen, isControlsCollapsed]}
+                isGridVisible={isGridVisible}
+                onExpandPlot={() => setFocusedPlot('ser_curve')}
+                onRenderCanvas={(ctx, w, h, palette, isDark) =>
+                  renderErrorRateCanvas(ctx, w, h, palette, isDark, 'ser')
+                }
+                footerLegend={serCurveLegend}
               />
             </div>
           </div>

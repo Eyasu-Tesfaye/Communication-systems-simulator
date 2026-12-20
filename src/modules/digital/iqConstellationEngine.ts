@@ -6,6 +6,7 @@ export interface IQModulationParams extends IQConstellationParams {
   pulseShape: IQPulseShape;
   streamSeed: number;
   showPassbandEnvelope: boolean;
+  showMappingLines?: boolean;
   bitSequence: string;
 }
 
@@ -67,13 +68,30 @@ export interface IQSimulationResult {
   empiricalEvmPct: number;
   theoreticalEvmPct: number;
   empiricalSerPct: number;
+  empiricalBerPct: number;
   awgnOnlyEvmPct: number;
   awgnOnlySerPct: number;
+  awgnOnlyBerPct: number;
   scatterPoints: ReceivedScatterPoint[];
   basebandSpectrum: SpectrumBin[];
   passbandSpectrum: SpectrumBin[];
   basebandMaxFreqHz: number;
   passbandMaxFreqHz: number;
+}
+
+export interface ErrorRatePoint {
+  snrDb: number;
+  ber: number;
+  ser: number;
+}
+
+export interface SnrErrorCurveData {
+  scheme: ConstellationScheme;
+  bitsPerSymbol: number;
+  phaseOffsetDeg: number;
+  theoretical: ErrorRatePoint[];
+  simulated: ErrorRatePoint[];
+  trialsPerPoint: number;
 }
 
 /**
@@ -414,6 +432,8 @@ export function runIQSimulation(
   let awgnErrSumSq = 0;
   let symErrors = 0;
   let awgnOnlySymErrors = 0;
+  let bitErrors = 0;
+  let awgnOnlyBitErrors = 0;
 
   for (let k = 0; k < scatterCount; k++) {
     const txPt = constellation[symStreamIndices[k % streamLen]];
@@ -428,10 +448,16 @@ export function runIQSimulation(
 
     const rxIndex = classifyIQPoint(rxI, rxQ, constellation);
     const isError = rxIndex !== txPt.index;
-    if (isError) symErrors++;
+    if (isError) {
+      symErrors++;
+      bitErrors += hammingDistance(txPt.bits, constellation[rxIndex].bits);
+    }
 
     const awgnOnlyRxIndex = classifyIQPoint(txPt.i + noiseI, txPt.q + noiseQ, constellation);
-    if (awgnOnlyRxIndex !== txPt.index) awgnOnlySymErrors++;
+    if (awgnOnlyRxIndex !== txPt.index) {
+      awgnOnlySymErrors++;
+      awgnOnlyBitErrors += hammingDistance(txPt.bits, constellation[awgnOnlyRxIndex].bits);
+    }
 
     const ei = rxI - txPt.i;
     const eq = rxQ - txPt.q;
@@ -448,11 +474,14 @@ export function runIQSimulation(
     });
   }
 
+  const totalScatterBits = scatterCount * bitsPerSymbol;
   const empiricalEvmPct = 100 * Math.sqrt(errSumSq / scatterCount);
   const theoreticalEvmPct = 100 * Math.pow(10, -snrDb / 20);
   const empiricalSerPct = (symErrors / scatterCount) * 100;
+  const empiricalBerPct = (bitErrors / totalScatterBits) * 100;
   const awgnOnlyEvmPct = 100 * Math.sqrt(awgnErrSumSq / scatterCount);
   const awgnOnlySerPct = (awgnOnlySymErrors / scatterCount) * 100;
+  const awgnOnlyBerPct = (awgnOnlyBitErrors / totalScatterBits) * 100;
 
   // High-resolution 2048-point FFT for Baseband & Passband Spectra
   const nFft = 2048;
@@ -569,12 +598,248 @@ export function runIQSimulation(
     empiricalEvmPct,
     theoreticalEvmPct,
     empiricalSerPct,
+    empiricalBerPct,
     awgnOnlyEvmPct,
     awgnOnlySerPct,
+    awgnOnlyBerPct,
     scatterPoints,
     basebandSpectrum,
     passbandSpectrum,
     basebandMaxFreqHz,
     passbandMaxFreqHz,
+  };
+}
+
+/**
+ * Counts differing bits between two equal-length binary label strings.
+ */
+function hammingDistance(a: string, b: string): number {
+  let d = 0;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (a[i] !== b[i]) d++;
+  }
+  return d;
+}
+
+/**
+ * High-precision complementary error function erfc(x) for x >= 0.
+ * Uses the confluent Taylor series for moderate x and Laplace's continued
+ * fraction (modified Lentz) for large x so tails remain accurate down to ~1e-15.
+ */
+function erfcExact(x: number): number {
+  if (x < 0) return 2 - erfcExact(-x);
+  if (x === 0) return 1;
+
+  if (x < 2.2) {
+    const x2 = x * x;
+    let term = x;
+    let sum = x;
+    for (let n = 1; n <= 40; n++) {
+      term *= (2 * x2) / (2 * n + 1);
+      sum += term;
+      if (Math.abs(term) <= 1e-15 * Math.abs(sum)) break;
+    }
+    const erfVal = (2 / Math.sqrt(Math.PI)) * Math.exp(-x2) * sum;
+    return Math.max(0, 1 - erfVal);
+  }
+
+  // Modified Lentz algorithm for erfc(x) = exp(-x^2)/sqrt(pi) * [1/(x + 0.5/(x + 1/(x + 1.5/...)))]
+  const tiny = 1e-30;
+  let f = x;
+  let c = f;
+  let d = 0;
+  for (let n = 1; n <= 60; n++) {
+    const a = n * 0.5;
+    d = x + a * d;
+    if (Math.abs(d) < tiny) d = tiny;
+    c = x + a / c;
+    if (Math.abs(c) < tiny) c = tiny;
+    d = 1 / d;
+    const delta = c * d;
+    f *= delta;
+    if (Math.abs(delta - 1) < 1e-13) break;
+  }
+  return Math.exp(-x * x) / (Math.sqrt(Math.PI) * f);
+}
+
+/**
+ * Gaussian Q-function Q(x) = 0.5 * erfc(x / sqrt(2)).
+ */
+function qFunc(x: number): number {
+  return 0.5 * erfcExact(x * Math.SQRT1_2);
+}
+
+/**
+ * Craig's exact formula for the probability that AWGN pushes a unit-energy
+ * carrier phase beyond angle alpha (in radians, 0 < alpha < pi) on one side:
+ *   T(alpha) = P(phi in [alpha, pi]) = (1 / 2pi) * integral_0^(pi - alpha) exp(-gamma_s * sin^2(alpha) / sin^2(theta)) d(theta)
+ */
+function craigPhaseTail(gammaS: number, alphaRad: number): number {
+  const upper = Math.PI - alphaRad;
+  const steps = 96;
+  const dTheta = upper / steps;
+  const s2 = Math.sin(alphaRad) * Math.sin(alphaRad);
+  let sum = 0;
+  for (let i = 0; i < steps; i++) {
+    const theta = (i + 0.5) * dTheta;
+    const st = Math.sin(theta);
+    const exponent = -(gammaS * s2) / (st * st);
+    if (exponent > -700) {
+      sum += Math.exp(exponent);
+    }
+  }
+  return (sum * dTheta) / (2 * Math.PI);
+}
+
+/**
+ * Exact theoretical AWGN BER and SER for unit-average-energy (Es = 1)
+ * constellations parameterized by Channel SNR (Es/N0) in dB:
+ *   sigma_iq = 10^(-SNR_dB / 20), per-axis sigma = sigma_iq / sqrt(2).
+ */
+export function computeTheoreticalErrorRates(
+  scheme: ConstellationScheme,
+  snrDb: number
+): { ber: number; ser: number } {
+  const gammaS = Math.pow(10, snrDb / 10);
+
+  if (scheme === 'BPSK') {
+    const pb = qFunc(Math.sqrt(2 * gammaS));
+    return { ber: pb, ser: pb };
+  }
+
+  if (scheme === 'QPSK') {
+    const p = qFunc(Math.sqrt(gammaS));
+    const ser = 2 * p - p * p;
+    return { ber: p, ser };
+  }
+
+  if (scheme === '8-PSK') {
+    const t1 = craigPhaseTail(gammaS, Math.PI / 8);
+    const t3 = craigPhaseTail(gammaS, (3 * Math.PI) / 8);
+    const ser = Math.min(1, 2 * t1);
+    // Exact Gray-coded 8-PSK bit error probability across all 8 angular sectors
+    const ber = Math.min(0.5, (2 / 3) * (t1 + t3));
+    return { ber, ser };
+  }
+
+  // 16-QAM (Es = 1, levels ±1/sqrt(10), ±3/sqrt(10), Gray-coded I & Q)
+  const k = Math.sqrt(gammaS / 5);
+  const q1 = qFunc(k);
+  const q3 = qFunc(3 * k);
+  const q5 = qFunc(5 * k);
+  const pPam4 = 1.5 * q1;
+  const ser = Math.min(1, 1 - (1 - pPam4) * (1 - pPam4));
+  const ber = Math.min(0.5, Math.max(0, 0.25 * (3 * q1 + 2 * q3 - q5)));
+  return { ber, ser };
+}
+
+/**
+ * Generates smooth theoretical curves (0.5 dB step) and deterministic AWGN-scaled
+ * simulated BER/SER curves (2 dB step) across Channel SNR ∈ [-4, 30] dB.
+ * Driven strictly by the module's AWGN scaling: 10^(-SNR_dB / 20).
+ */
+export function computeSnrErrorCurves(
+  scheme: ConstellationScheme,
+  streamSeed: number,
+  phaseOffsetDeg = 0,
+  trialsPerPoint = 2000
+): SnrErrorCurveData {
+  const constellation = getConstellationPoints(scheme);
+  const bitsPerSymbol = getConstellationBitsPerSymbol(scheme);
+  const m = constellation.length;
+
+  // Precompute Hamming distance lookup table between all pairs of constellation symbols
+  const hamming = new Uint8Array(m * m);
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < m; j++) {
+      hamming[i * m + j] = hammingDistance(constellation[i].bits, constellation[j].bits);
+    }
+  }
+
+  // Smooth theoretical curves across [-4, 30] dB
+  const theoretical: ErrorRatePoint[] = [];
+  for (let snrDb = -4; snrDb <= 30.001; snrDb += 0.5) {
+    const roundedSnr = Math.round(snrDb * 10) / 10;
+    const { ber, ser } = computeTheoreticalErrorRates(scheme, roundedSnr);
+    theoretical.push({ snrDb: roundedSnr, ber, ser });
+  }
+
+  // Deterministic AWGN-scaled Monte Carlo simulation across [-4, 30] dB (2 dB steps)
+  const phiRad = (phaseOffsetDeg * Math.PI) / 180;
+  const cosP = Math.cos(phiRad);
+  const sinP = Math.sin(phiRad);
+
+  // Pre-generate unit Gaussian noise pairs once per seed so the simulated curve is
+  // smooth across SNR steps (common random numbers variance reduction).
+  const rng = createSeededRng(streamSeed * 73856093 + m * 19349663 + 421);
+  const txIndices = new Uint8Array(trialsPerPoint);
+  const zI = new Float64Array(trialsPerPoint);
+  const zQ = new Float64Array(trialsPerPoint);
+  for (let k = 0; k < trialsPerPoint; k++) {
+    txIndices[k] = k % m;
+    const [g1, g2] = nextGaussianPair(rng);
+    zI[k] = g1;
+    zQ[k] = g2;
+  }
+
+  // Fast closed-form classifiers matching classifyIQPoint exactly for unit-energy constellations
+  const qamThr = 2 / Math.sqrt(10);
+  const simulated: ErrorRatePoint[] = [];
+  const totalBits = trialsPerPoint * bitsPerSymbol;
+
+  for (let snrDb = -4; snrDb <= 30; snrDb += 2) {
+    const iqNoiseSigma = Math.pow(10, -snrDb / 20);
+    const perAxisSigma = iqNoiseSigma * Math.SQRT1_2;
+    let symErrors = 0;
+    let bitErrors = 0;
+
+    for (let k = 0; k < trialsPerPoint; k++) {
+      const txIdx = txIndices[k];
+      const txPt = constellation[txIdx];
+      const rotI = txPt.i * cosP - txPt.q * sinP;
+      const rotQ = txPt.i * sinP + txPt.q * cosP;
+      const rxI = rotI + perAxisSigma * zI[k];
+      const rxQ = rotQ + perAxisSigma * zQ[k];
+
+      let rxIdx: number;
+      if (scheme === 'BPSK') {
+        rxIdx = rxI >= 0 ? 1 : 0;
+      } else if (scheme === 'QPSK') {
+        if (rxI >= 0) {
+          rxIdx = rxQ >= 0 ? 0 : 3;
+        } else {
+          rxIdx = rxQ >= 0 ? 1 : 2;
+        }
+      } else if (scheme === '8-PSK') {
+        let ang = Math.atan2(rxQ, rxI);
+        if (ang < 0) ang += 2 * Math.PI;
+        rxIdx = Math.floor((ang + Math.PI / 8) / (Math.PI / 4)) % 8;
+      } else {
+        const ii = rxI < -qamThr ? 0 : rxI < 0 ? 1 : rxI < qamThr ? 2 : 3;
+        const qi = rxQ < -qamThr ? 0 : rxQ < 0 ? 1 : rxQ < qamThr ? 2 : 3;
+        rxIdx = qi * 4 + ii;
+      }
+
+      if (rxIdx !== txIdx) {
+        symErrors++;
+        bitErrors += hamming[txIdx * m + rxIdx];
+      }
+    }
+
+    simulated.push({
+      snrDb,
+      ber: bitErrors / totalBits,
+      ser: symErrors / trialsPerPoint,
+    });
+  }
+
+  return {
+    scheme,
+    bitsPerSymbol,
+    phaseOffsetDeg,
+    theoretical,
+    simulated,
+    trialsPerPoint,
   };
 }
