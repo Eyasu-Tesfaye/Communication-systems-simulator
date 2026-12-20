@@ -39,12 +39,16 @@ import {
   MoveHorizontal
 } from 'lucide-react';
 import { MathView } from '../components/MathView';
+import CentralLimitTheoremTab from './convolution/CentralLimitTheoremTab';
 
 export default function ContinuousConvolution({
   onNavigateHome,
   onNavigateModule,
   isInstructorMode = false,
 }) {
+  // Active workspace tab: existing 'convolution' lab vs new 'clt' tab
+  const [activeTab, setActiveTab] = useState('convolution');
+
   // Domain mode: 'CT' (Continuous-Time) vs 'DT' (Discrete-Time)
   const [domainMode, setDomainMode] = useState('CT');
 
@@ -895,10 +899,50 @@ export default function ContinuousConvolution({
     dtSystemType === 'impulse';
 
   return (
-    <div className="w-full">
-      {/* ========================================================= */}
-      {/* 2-COLUMN LAYOUT MATCHING ALL OTHER MODULES (8 COLS / 4)   */}
-      {/* ========================================================= */}
+    <div className="w-full space-y-5">
+      {/* Module Tab Row */}
+      <div
+        className="flex items-center gap-1.5 bg-[#FAF9F6] border border-[#E6E4DD] rounded-lg p-1 w-full sm:w-fit overflow-x-auto"
+        role="tablist"
+        aria-label="Convolution module tabs"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'convolution'}
+          onClick={() => setActiveTab('convolution')}
+          className={`px-3.5 py-1.5 rounded-md text-xs font-mono font-bold whitespace-nowrap transition cursor-pointer ${
+            activeTab === 'convolution'
+              ? 'bg-[#C85A32] text-white shadow-2xs'
+              : 'text-[#585651] hover:text-[#1A1917] hover:bg-[#F3F2EC]'
+          }`}
+        >
+          Convolution Lab
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'clt'}
+          onClick={() => {
+            setIsPlaying(false);
+            setActiveTab('clt');
+          }}
+          className={`px-3.5 py-1.5 rounded-md text-xs font-mono font-bold whitespace-nowrap transition cursor-pointer ${
+            activeTab === 'clt'
+              ? 'bg-[#C85A32] text-white shadow-2xs'
+              : 'text-[#585651] hover:text-[#1A1917] hover:bg-[#F3F2EC]'
+          }`}
+        >
+          Central Limit Theorem
+        </button>
+      </div>
+
+      {activeTab === 'clt' ? (
+        <CentralLimitTheoremTab />
+      ) : (
+      /* ========================================================= */
+      /* 2-COLUMN LAYOUT MATCHING ALL OTHER MODULES (8 COLS / 4)   */
+      /* ========================================================= */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* ======================================================= */}
         {/* LEFT 8 COLS: PLOTS AT TOP, OVERLAP STATUS, CONTROLS,    */}
@@ -1872,6 +1916,7 @@ export default function ContinuousConvolution({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }
